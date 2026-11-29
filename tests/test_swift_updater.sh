@@ -10,4 +10,5 @@ SWIFT
 swiftc -j 1 -framework AppKit -module-cache-path "$scratch/cache" \
   macos/AppUpdates.swift tests/SwiftUpdateChecks.swift "$scratch/main.swift" \
   -o "$scratch/check"
+/usr/bin/codesign --force --sign - "$scratch/check"
 "$scratch/check"

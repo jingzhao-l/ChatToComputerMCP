@@ -93,30 +93,30 @@ enum DesktopUpdater {
             ?? "0.0.0"
     }
 
-    static func alreadyInstalled(_ version: String) -> Bool {
-        guard validVersion(version) else { return false }
-        let executable = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(
-                ".local/share/chat-to-computer-mcp/releases/\(version)/ChatToComputerMCP.app/Contents/MacOS/ChatToComputerMCP")
-        return FileManager.default.isExecutableFile(atPath: executable.path)
-    }
-
     static func activationBundle(version: String, releases: URL? = nil) throws -> URL {
         guard validVersion(version) else { throw NSError(domain: "ChatToComputerMCP updater", code: 10) }
         let root = releases ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".local/share/chat-to-computer-mcp/releases", isDirectory: true)
         let versionDirectory = root.appendingPathComponent(version, isDirectory: true)
         let bundle = versionDirectory.appendingPathComponent("ChatToComputerMCP.app", isDirectory: true)
-        let executable = bundle.appendingPathComponent("Contents/MacOS/ChatToComputerMCP")
-        for item in [versionDirectory, bundle, executable] {
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        let binaries = contents.appendingPathComponent("MacOS", isDirectory: true)
+        let executable = binaries.appendingPathComponent("ChatToComputerMCP")
+        let plist = contents.appendingPathComponent("Info.plist")
+        for (item, kind) in [(versionDirectory, S_IFDIR), (bundle, S_IFDIR),
+                             (contents, S_IFDIR), (binaries, S_IFDIR),
+                             (executable, S_IFREG), (plist, S_IFREG)] {
             var metadata = stat()
-            guard lstat(item.path, &metadata) == 0, metadata.st_mode & S_IFMT != S_IFLNK else {
+            guard lstat(item.path, &metadata) == 0, metadata.st_mode & S_IFMT == kind else {
                 throw NSError(domain: "ChatToComputerMCP updater", code: 11,
-                    userInfo: [NSLocalizedDescriptionKey: "Installed release is missing or linked."])
+                    userInfo: [NSLocalizedDescriptionKey: "Installed release is missing, linked or has an invalid layout."])
             }
         }
-        guard let info = Bundle(url: bundle), info.bundleIdentifier == "com.localfilesmcp.app",
-              info.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version,
+        // Read the actual plist, rather than Bundle's potentially cached metadata.
+        guard let info = try PropertyListSerialization.propertyList(
+                from: Data(contentsOf: plist), options: [], format: nil) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == "com.localfilesmcp.app",
+              info["CFBundleShortVersionString"] as? String == version,
               FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw NSError(domain: "ChatToComputerMCP updater", code: 12,
                 userInfo: [NSLocalizedDescriptionKey: "Installed app identity or version does not match."])
@@ -124,10 +124,55 @@ enum DesktopUpdater {
         return bundle
     }
 
-    /// Explicit activation only. Wait for the current PID to exit before asking
-    /// LaunchServices to open the validated version; never terminate a process.
-    static func scheduleActivation(version: String) throws {
-        let bundle = try activationBundle(version: version)
+    /// A retained directory is not an installed update ready for activation.
+    /// The CLI installer owns the stable pointer and signing-team transition.
+    static func selectedActivationBundle(version: String, releases: URL? = nil) throws -> URL {
+        let bundle = try activationBundle(version: version, releases: releases)
+        let pointer = bundle.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("current")
+        var entry = stat()
+        guard lstat(pointer.path, &entry) == 0, entry.st_mode & S_IFMT == S_IFLNK,
+              try FileManager.default.destinationOfSymbolicLink(atPath: pointer.path) == version else {
+            throw NSError(domain: "ChatToComputerMCP updater", code: 14,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "This release is not selected for the next launch. Install the official update first; a retained bundle alone is not sufficient."])
+        }
+        return bundle
+    }
+
+    static func readyForActivation(_ version: String, releases: URL? = nil) -> Bool {
+        (try? selectedActivationBundle(version: version, releases: releases)) != nil
+    }
+
+    // codesign can inspect a live PID, even when the stable symlink used
+    // at launch has since moved to another bundle. Compare the actual running
+    // signing team instead of reading Bundle.main through that mutable path.
+    private static func signingTeam(_ target: String) throws -> String {
+        let inspect = Process()
+        inspect.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        inspect.arguments = ["-dv", "--verbose=2", target]
+        let output = Pipe()
+        inspect.standardOutput = FileHandle.nullDevice
+        inspect.standardError = output
+        try inspect.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        inspect.waitUntilExit()
+        guard inspect.terminationStatus == 0,
+              let details = String(data: data, encoding: .utf8),
+              let line = details.split(separator: "\n").first(where: { $0.hasPrefix("TeamIdentifier=") }),
+              !line.dropFirst("TeamIdentifier=".count).isEmpty else {
+            throw NSError(domain: "ChatToComputerMCP updater", code: 15,
+                userInfo: [NSLocalizedDescriptionKey: "Could not inspect app signing identity."])
+        }
+        return String(line.dropFirst("TeamIdentifier=".count))
+    }
+
+    static func signingTeamsCompatible(running: String, candidate: String) -> Bool {
+        !running.isEmpty && !candidate.isEmpty && (running == "not set" || running == candidate)
+    }
+
+    static func verifiedActivationBundle(version: String, releases: URL? = nil) throws -> URL {
+        let bundle = try selectedActivationBundle(version: version, releases: releases)
         let verify = Process()
         verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
         verify.arguments = ["--verify", "--deep", "--strict", bundle.path]
@@ -137,6 +182,19 @@ enum DesktopUpdater {
             throw NSError(domain: "ChatToComputerMCP updater", code: 13,
                 userInfo: [NSLocalizedDescriptionKey: "Installed app signature verification failed."])
         }
+        let runningTeam = try signingTeam(String(ProcessInfo.processInfo.processIdentifier))
+        let candidateTeam = try signingTeam(bundle.path)
+        guard signingTeamsCompatible(running: runningTeam, candidate: candidateTeam) else {
+            throw NSError(domain: "ChatToComputerMCP updater", code: 16,
+                userInfo: [NSLocalizedDescriptionKey: "The update would change the running app's signing team. Install using the original signing identity."])
+        }
+        return try selectedActivationBundle(version: version, releases: releases)
+    }
+
+    /// Explicit activation only. Wait for the current PID to exit before asking
+    /// LaunchServices to open the validated version; never terminate a process.
+    static func scheduleActivation(version: String) throws {
+        let bundle = try verifiedActivationBundle(version: version)
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
         helper.arguments = ["-c", """
@@ -146,8 +204,11 @@ enum DesktopUpdater {
                 n=$((n+1))
                 sleep 0.5
             done
+            [ "$(/usr/bin/readlink "$3")" = "$4" ] || exit 1
             exec /usr/bin/open -a "$2"
-            """, "ctcmcp-activate", String(ProcessInfo.processInfo.processIdentifier), bundle.path]
+            """, "ctcmcp-activate", String(ProcessInfo.processInfo.processIdentifier), bundle.path,
+            bundle.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("current").path, version]
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice; helper.standardError = FileHandle.nullDevice
         try helper.run()
@@ -255,12 +316,13 @@ enum DesktopUpdater {
                 process.standardError = FileHandle.nullDevice
                 try process.run()
                 process.waitUntilExit()
-                guard process.terminationStatus == 0, alreadyInstalled(version) else {
+                guard process.terminationStatus == 0 else {
                     throw NSError(domain: "ChatToComputerMCP updater",
                         code: Int(process.terminationStatus),
                         userInfo: [NSLocalizedDescriptionKey:
                             "Local update build failed. Use 'chat-to-computer-mcp update install' in Terminal to inspect the build error."])
                 }
+                _ = try verifiedActivationBundle(version: version)
                 DispatchQueue.main.async { completion(.success(())) }
             } catch {
                 DispatchQueue.main.async { completion(.failure(error)) }

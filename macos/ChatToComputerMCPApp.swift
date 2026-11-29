@@ -1889,15 +1889,15 @@ private final class MainViewController: NSViewController, NSTabViewDelegate, NST
                         "You're up to date (running v\(current), npm latest v\(latest))."
                     return
                 }
-                if DesktopUpdater.alreadyInstalled(latest) {
+                if DesktopUpdater.readyForActivation(latest) {
                     self.updateActivateButton.isEnabled = true
                     self.updateStatusLabel.stringValue =
-                        "v\(latest) is installed. Choose Activate update when idle; " +
+                        "v\(latest) is selected for the next launch. Choose Activate update when idle; " +
                         "the current connection is not interrupted."
                     return
                 }
                 self.updateStatusLabel.stringValue =
-                    "Update available: v\(current) → v\(latest). Local native compilation required."
+                    "Update available: v\(current) → v\(latest). Install or verify a retained release before activation."
                 self.updateInstallButton.isEnabled = true
                 if automatic && self.updateAutoInstallCheckbox.state == .on {
                     self.performUpdateInstall()
@@ -1918,7 +1918,7 @@ private final class MainViewController: NSViewController, NSTabViewDelegate, NST
         updateInstallButton.isEnabled = false
         updateActivateButton.isEnabled = false
         updateStatusLabel.stringValue =
-            "Downloading source and compiling v\(version) into a separate release directory. " +
+            "Installing or verifying official v\(version) for the next launch. " +
             "The current app and AI tasks continue running…"
         DesktopUpdater.install(version: version) { [weak self] result in
             guard let self else { return }
@@ -1940,8 +1940,14 @@ private final class MainViewController: NSViewController, NSTabViewDelegate, NST
 
     @objc private func activateInstalledUpdate() {
         guard !updateBusy, let version = updateLatestVersion,
-              DesktopUpdater.isNewer(version, than: DesktopUpdater.currentVersion()),
-              DesktopUpdater.alreadyInstalled(version) else { return }
+              DesktopUpdater.isNewer(version, than: DesktopUpdater.currentVersion()) else { return }
+        guard DesktopUpdater.readyForActivation(version) else {
+            updateActivateButton.isEnabled = false
+            updateInstallButton.isEnabled = true
+            updateStatusLabel.stringValue =
+                "The selected release changed or is incomplete. Install the official update before activating."
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Activate v\(version)?"
         alert.informativeText = "The app will restart only if all commands and accepted requests have finished. No active work will be cancelled. Reconnect the tunnel from the new app if needed."

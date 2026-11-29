@@ -56,3 +56,18 @@ external providers and OS security boundaries must be verified independently.
 - Resume from the retained-release-reactivation PR: wait for native Verify,
   then review exact head, merge only on success and use a previously unused
   stable tag with protected OIDC publication. No automatic live takeover.
+
+
+### Maintenance checkpoint — 2026-11-29 (v0.7.2 candidate)
+
+- PR #27 merged at e0eaea2 after all five Verify jobs passed:
+  [Verify 46156360700](https://github.com/jingzhao-l/ChatToComputerMCP/actions/runs/46156360700).
+- Follow-up: macOS GUI installation and idle activation now require the exact
+  selected next-launch release; verify its signature and the live process
+  signing team, never treat a retained folder as an activation receipt.
+  Repeat CLI installation rejects a damaged selected bundle.
+- Candidate v0.7.2: complete native Verify, review and merge the exact
+  candidate, then publish with a previously unused tag through protected
+  four-architecture OIDC publication. Do not restart the user's v0.7.1
+  service while other sessions are active. Physical Windows/Intel, real
+  desktop CUA and longer issue #17 cloud transport acceptance remain open.

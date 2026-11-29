@@ -67,4 +67,64 @@ func runNativeUpdateChecks() throws {
         preconditionFailure("Linked release accepted")
     } catch {}
     print("PASS: update activation rejects invalid, missing and linked releases")
+    // Model an actual retained bundle after rollback. A directory and executable
+    // alone must not bypass the official installer or the stable launch target.
+    let version = "2.3.4"
+    let bundle = home.appendingPathComponent("\(version)/ChatToComputerMCP.app")
+    let executable = bundle.appendingPathComponent("Contents/MacOS/ChatToComputerMCP")
+    let plist = bundle.appendingPathComponent("Contents/Info.plist")
+    try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(),
+                                           withIntermediateDirectories: true)
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let info = ["CFBundleIdentifier": "com.localfilesmcp.app",
+                "CFBundleShortVersionString": version]
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
+    let pointer = home.appendingPathComponent("current")
+    precondition(!DesktopUpdater.readyForActivation(version, releases: home))
+    try FileManager.default.createSymbolicLink(atPath: pointer.path, withDestinationPath: "1.2.2")
+    precondition(!DesktopUpdater.readyForActivation(version, releases: home))
+    try FileManager.default.removeItem(at: pointer)
+    try FileManager.default.createSymbolicLink(atPath: pointer.path, withDestinationPath: version)
+    precondition(DesktopUpdater.readyForActivation(version, releases: home))
+    try FileManager.default.removeItem(at: pointer)
+    try Data(version.utf8).write(to: pointer)
+    precondition(!DesktopUpdater.readyForActivation(version, releases: home))
+    try FileManager.default.removeItem(at: pointer)
+    try FileManager.default.createSymbolicLink(atPath: pointer.path, withDestinationPath: version)
+    try FileManager.default.removeItem(at: plist)
+    try FileManager.default.createSymbolicLink(at: plist, withDestinationURL: outside)
+    precondition(!DesktopUpdater.readyForActivation(version, releases: home))
+    print("PASS: retained release needs the exact selected launch pointer and unlinked bundle layout")
+    precondition(DesktopUpdater.signingTeamsCompatible(running: "TEAM1", candidate: "TEAM1"))
+    precondition(!DesktopUpdater.signingTeamsCompatible(running: "TEAM1", candidate: "TEAM2"))
+    precondition(!DesktopUpdater.signingTeamsCompatible(running: "TEAM1", candidate: "not set"))
+    precondition(DesktopUpdater.signingTeamsCompatible(running: "not set", candidate: "TEAM2"))
+    precondition(!DesktopUpdater.signingTeamsCompatible(running: "", candidate: "TEAM2"))
+
+    // Sign an actual isolated executable bundle; never launch the fixture.
+    try FileManager.default.removeItem(at: plist)
+    try FileManager.default.removeItem(at: executable)
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+    var signedInfo = info
+    signedInfo["CFBundleExecutable"] = "ChatToComputerMCP"
+    signedInfo["CFBundlePackageType"] = "APPL"
+    try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .xml, options: 0).write(to: plist)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", bundle.path]
+    sign.standardOutput = FileHandle.nullDevice
+    sign.standardError = FileHandle.nullDevice
+    try sign.run(); sign.waitUntilExit()
+    precondition(sign.terminationStatus == 0)
+    _ = try DesktopUpdater.verifiedActivationBundle(version: version, releases: home)
+    // Mutate a sealed resource and ensure activation refuses the selected app.
+    signedInfo["CFBundleName"] = "Modified"
+    try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .xml, options: 0).write(to: plist)
+    do {
+        _ = try DesktopUpdater.verifiedActivationBundle(version: version, releases: home)
+        preconditionFailure("Damaged signed release accepted")
+    } catch {}
+    print("PASS: selected release requires an intact signature and compatible running signing team")
+
 }

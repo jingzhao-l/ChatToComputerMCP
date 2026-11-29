@@ -204,7 +204,7 @@ If your CLI is still 0.1.0, start with
 after you quit and reopen the native app. Automatic checks run while the
 app is open, not from a hidden background daemon.
 
-See [Safe update guide](docs/UPDATES.md).
+On Mac, a retained update after rollback must be verified and selected by the official installer before the GUI allows activation. See [Safe update guide](docs/UPDATES.md).
 
 ### Optional Windows login supervision
 
