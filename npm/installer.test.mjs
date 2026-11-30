@@ -172,8 +172,12 @@ test('macOS local build places a real app bundle under versioned release and can
   assert.match(reactivated.stdout,/Version .* installed/);
   // The retained release must not have been rebuilt or the old one removed.
   assert.equal(fs.existsSync(path.join(releases,older,'ChatToComputerMCP.app')),true);
-  activateMacRelease(releases,older);
   fs.appendFileSync(expected,'# changed after signing\n');
+  const damagedSelected=cli(['install']);
+  assert.notEqual(damagedSelected.status,0);
+  assert.match(damagedSelected.stderr,/codesign exited/);
+  assert.equal(installedVersion(releases,'darwin'),version);
+  activateMacRelease(releases,older);
   const damaged=cli(['install']);
   assert.notEqual(damaged.status,0);
   assert.match(damaged.stderr,/codesign exited/);

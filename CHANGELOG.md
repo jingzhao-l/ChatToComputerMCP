@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## [0.7.2] — 2026-11-29
+
+- Make macOS Settings follow the same selected-release contract as the CLI after rollback: verify the exact launch pointer, unlinked bundle layout, signature and live signing-team continuity before installation success or idle activation. Refuse stale selections and corrupted bundles without restarting live services.
+- Revalidate repeated CLI installation of the selected release instead of reporting success for a damaged app.
 
 - Repair macOS update installation after rollback: verify and reselect a retained newer signed bundle without rebuilding or restarting the running service. Refuse broken or unsafe active-release pointers instead of silently reporting another version.
 

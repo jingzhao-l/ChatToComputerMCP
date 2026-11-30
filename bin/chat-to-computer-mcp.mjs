@@ -168,9 +168,12 @@ function install(args) {
     if(platform==='darwin') {
       const active=selectedVersion();
       const pointer=path.join(releaseParent,'current');
+      // Repeated installation of the selected version must not report
+      // success for a damaged bundle. An older CLI must not change it.
+      if(!active || compareVersions(version,active)>=0)
+        verifyRetainedMacRelease(active);
       if(!active || compareVersions(version,active)>0 ||
          (active===version && !fs.existsSync(pointer))) {
-        verifyRetainedMacRelease(active);
         activateMacRelease(releaseParent,version);
         migrateExistingAgentPlist();
         console.log('Selected verified retained release '+version+

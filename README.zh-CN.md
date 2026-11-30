@@ -195,7 +195,7 @@ chat-to-computer-mcp update disable
 新版本安装后需要在任务完成时**自行退出并重新打开**。
 自动检查仅在应用运行时执行，不安装隐藏系统服务。
 
-详见 [自动更新完整说明](docs/UPDATES.md)。
+Mac 回滚后保留的新版必须经官方安装器校验并重新选定，GUI 才允许闲时激活。详见 [自动更新完整说明](docs/UPDATES.md)。
 
 ### Windows 可选登录自启与保活
 

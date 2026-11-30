@@ -64,7 +64,13 @@ target of an existing `current` symlink is an error, not permission to
 silently select another release. Restore the verified target or explicitly
 repair the pointer while the service is idle; the updater does not guess.
 Neither reselecting a retained release nor installing a new one restarts
-the running service.
+the running service. In macOS Settings, a retained bundle after rollback
+is not offered for activation until the official installer has verified
+and selected that exact version in `releases/current`. The GUI checks
+the selection, bundle layout, signature and the actual running process's
+signing team before reporting a successful installation or allowing
+idle activation. A changed or invalid pointer prevents activation;
+reinstall or repair the verified release explicitly while idle.
 
 On Windows the CLI selects the highest successfully installed release.
 
