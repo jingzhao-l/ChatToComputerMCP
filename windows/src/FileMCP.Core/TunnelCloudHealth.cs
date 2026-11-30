@@ -33,6 +33,18 @@ internal static class TunnelCloudHealthPolicy
         return Evaluate(observation.Timestamp, started, now);
     }
 
+    // Fixed reason codes only; do not include raw subprocess output or URLs.
+    internal static string ProbeReason((bool HasMetric, double? Timestamp) observation,
+        DateTimeOffset started, DateTimeOffset now, bool listenerReady, string? failure = null)
+    {
+        if (!listenerReady) return "listener_unready";
+        if (failure is not null) return failure;
+        if (!observation.HasMetric) return "metric_missing_or_invalid";
+        if (observation.Timestamp is not double stamp) return "no_successful_poll";
+        if (!ValidTimestamp(stamp, started, now)) return "metric_outside_attempt";
+        return now.ToUnixTimeMilliseconds() / 1000d - stamp < 120 ? "poll_fresh" : "poll_stale";
+    }
+
     internal static TunnelCloudHealth Evaluate(double? lastPoll, DateTimeOffset started, DateTimeOffset now)
     {
         var seconds = now.ToUnixTimeMilliseconds() / 1000d;

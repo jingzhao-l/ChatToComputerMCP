@@ -569,6 +569,20 @@ precondition(probe(#"{"control_plane_poll":{"value":1795421420}}"#) == .connecte
 precondition(probe(#"{"control_plane_poll":{"value":1795421250}}"#) == .stalled)
 precondition(probe(#"{"control_plane_poll":{"value":0}}"#) == .stalled)
 precondition(TunnelCloudHealth.evaluateProbe(data: nil, startedAt: probeStart, now: now) == .awaitingPoll)
+func reason(_ json: String?, ready: Bool = true, failure: String = "probe_unavailable") -> String {
+    TunnelCloudHealth.probeReason(data: json.map { Data($0.utf8) }, startedAt: probeStart,
+        now: now, listenerReady: ready, failure: failure)
+}
+precondition(reason(nil) == "probe_unavailable")
+precondition(reason(nil, failure: "probe_timeout") == "probe_timeout")
+precondition(reason(nil, failure: "probe_truncated") == "probe_truncated")
+precondition(reason(nil, ready: false) == "listener_unready")
+precondition(reason("{}") == "metric_missing_or_invalid")
+precondition(reason(#"{"control_plane_poll":{"value":true}}"#) == "metric_missing_or_invalid")
+precondition(reason(#"{"control_plane_poll":{"value":1795421550}}"#) == "metric_outside_attempt")
+precondition(reason(#"{"control_plane_poll":{"value":0}}"#) == "no_successful_poll")
+precondition(reason(#"{"control_plane_poll":{"value":1795421250}}"#) == "poll_stale")
+precondition(reason(#"{"control_plane_poll":{"value":1795421420}}"#) == "poll_fresh")
 print("runtime-cloud-poll-staleness: ok")
 
 func waitFor(_ predicate: () -> Bool, timeout: TimeInterval, label: String) {

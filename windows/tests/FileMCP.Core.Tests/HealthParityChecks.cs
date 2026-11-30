@@ -35,6 +35,17 @@ internal static partial class Program
         Assert(TunnelCloudHealthPolicy.EvaluateProbe((true, 1270), start, probeNow) == TunnelCloudHealth.Connected, "valid probe after invalid future observation");
         Assert(TunnelCloudHealthPolicy.EvaluateProbe((true, 1100), start, probeNow) == TunnelCloudHealth.Stalled, "current stale metric stalls");
         Assert(TunnelCloudHealthPolicy.EvaluateProbe((true, null), start, probeNow) == TunnelCloudHealth.Stalled, "explicit no-poll metric stalls after grace");
+        string Reason((bool HasMetric, double? Timestamp) observation, bool ready = true, string? failure = null) =>
+            TunnelCloudHealthPolicy.ProbeReason(observation, start, probeNow, ready, failure);
+        Assert(Reason((false, null), failure: "probe_unavailable") == "probe_unavailable", "unavailable probe reason");
+        Assert(Reason((false, null), failure: "probe_timeout") == "probe_timeout", "timeout reason");
+        Assert(Reason((false, null), failure: "probe_truncated") == "probe_truncated", "truncated reason");
+        Assert(Reason((true, 1270), ready: false) == "listener_unready", "listener reason");
+        Assert(Reason((false, null)) == "metric_missing_or_invalid", "invalid metric reason");
+        Assert(Reason((true, 1400)) == "metric_outside_attempt", "outside attempt reason");
+        Assert(Reason((true, null)) == "no_successful_poll", "no poll reason");
+        Assert(Reason((true, 1100)) == "poll_stale", "stale reason");
+        Assert(Reason((true, 1270)) == "poll_fresh", "fresh reason");
         Assert(WindowsTunnelProxy.ParseManual("http=localhost:8080;https=127.0.0.1:8443") == "http://127.0.0.1:8443", "HTTPS proxy selected");
         Assert(WindowsTunnelProxy.ParseManual("proxy.example:3128") == "http://proxy.example:3128", "manual proxy parsed");
         Assert(WindowsTunnelProxy.ParseManual("socks=127.0.0.1:1080") is null, "unsupported SOCKS not guessed");

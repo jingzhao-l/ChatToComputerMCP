@@ -71,3 +71,29 @@ external providers and OS security boundaries must be verified independently.
   four-architecture OIDC publication. Do not restart the user's v0.7.1
   service while other sessions are active. Physical Windows/Intel, real
   desktop CUA and longer issue #17 cloud transport acceptance remain open.
+
+### Maintenance checkpoint — 2026-11-30 (v0.7.2 publication / issue #17)
+
+- PR #28 exact head d7a99c25956c32fb2752837ba66da5c29e959f8d passed
+  five Verify jobs; merged as 36052b8a8fb49deadaf2f5a9dd5c81d94306e94e.
+  Immutable v0.7.2 tag pushed at that merge; protected publication
+  [run 46437043652](https://github.com/jingzhao-l/ChatToComputerMCP/actions/runs/46437043652)
+  is in progress. Confirm both public npm latest and GitHub release before
+  reporting publication. Do not reuse the tag or restart the live service.
+- Actual installed v0.7.1 Mac app/tunnel retained their activation PIDs,
+  approximately 56 hours of process uptime; cloud MCP invocation succeeded
+  and poll age was 0.21 s. The preceding 24 h sample had 16 cloud health
+  transitions, no matching gateway start, child start, exit or watchdog restart.
+  One observed awaitingPoll interval lasted about 180 s; the old logs do not
+  distinguish failed local probes from valid stale upstream poll timestamps.
+- Next candidate adds redacted reason-code transitions on both native
+  platforms (no recovery threshold or permission change). The extracted
+  actual Swift health policy and its regression assertions passed locally;
+  Swift runtime source syntax passed; real vendored tunnel TCP reset test
+  recovered with unchanged PID (4 resets, 6 successful polls). Full native
+  CI, Windows compilation and physical-device CUA acceptance are separate.
+- Resume from fix/cloud-probe-diagnostics-20261130: inspect its Verify
+  workflow and exact head before merging; reserve a new stable version only
+  after v0.7.2 completes. Keep issue #17 open until actual live observations
+  identify the reason for health transitions. Preserve active production
+  connections; no unattended forced takeover.
