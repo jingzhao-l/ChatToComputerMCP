@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.7.3] — 2026-12-01
+
+- Verify registry version, commit and integrity metadata before the protected GitHub release; allow up to 45 minutes for accepted npm uploads to become visible, and refuse to publish if the registry version inventory cannot be obtained.
+
 - Distinguish local listener unavailability, failed/truncated/timed-out health probes and valid stale cloud polling on both platforms, with credential-free transition diagnostics and unchanged recovery policy.
 
 ## [0.7.2] — 2026-11-29
