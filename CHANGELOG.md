@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Distinguish local listener unavailability, failed/truncated/timed-out health probes and valid stale cloud polling on both platforms, with credential-free transition diagnostics and unchanged recovery policy.
+
 ## [0.7.2] — 2026-11-29
 
 - Make macOS Settings follow the same selected-release contract as the CLI after rollback: verify the exact launch pointer, unlinked bundle layout, signature and live signing-team continuity before installation success or idle activation. Refuse stale selections and corrupted bundles without restarting live services.

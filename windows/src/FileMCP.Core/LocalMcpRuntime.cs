@@ -364,9 +364,11 @@ public sealed class LocalMcpRuntime : IAsyncDisposable
         try
         {
             await _healthWake.WaitAsync(TimeSpan.FromSeconds(5), cancellation).ConfigureAwait(false);
+            (TunnelCloudHealth Health, string Reason)? lastProbeDiagnostic = null;
             while (!cancellation.IsCancellationRequested)
             {
                 (bool HasMetric, double? Timestamp) observation = (false, null);
+                string? failure = "probe_unavailable";
                 try
                 {
                     var env = TunnelClientEnvironment("", "");
@@ -375,8 +377,13 @@ public sealed class LocalMcpRuntime : IAsyncDisposable
                         ["health", "--url-file", locator, "--require-control-plane-poll", "--json"],
                         environment: env, timeoutSeconds: 5, outputLimitBytes: 16_384,
                         cancellationToken: cancellation).ConfigureAwait(false);
-                    if (!result.TimedOut && !result.StdoutTruncated)
+                    if (result.TimedOut) failure = "probe_timeout";
+                    else if (result.StdoutTruncated) failure = "probe_truncated";
+                    else
+                    {
+                        failure = null;
                         observation = TunnelCloudHealthPolicy.Parse(result.Stdout);
+                    }
                 }
                 catch (OperationCanceledException) { return; }
                 catch { /* Broken local probe is not proof of cloud failure. */ }
@@ -386,9 +393,16 @@ public sealed class LocalMcpRuntime : IAsyncDisposable
                     if (attempt != _transportAttempt || cancellation.IsCancellationRequested || _requestedStop ||
                         State.Status != LocalMcpRuntimeStatus.Running) return;
                     var now = HealthClock.GetUtcNow();
-                    var health = _server?.IsReady == true
+                    var listenerReady = _server?.IsReady == true;
+                    var health = listenerReady
                         ? TunnelCloudHealthPolicy.EvaluateProbe(observation, started, now)
                         : TunnelCloudHealth.AwaitingPoll;
+                    var reason = TunnelCloudHealthPolicy.ProbeReason(observation, started, now, listenerReady, failure);
+                    if (lastProbeDiagnostic != (health, reason))
+                    {
+                        lastProbeDiagnostic = (health, reason);
+                        EmitLog($"OpenAI cloud_probe status={health} reason={reason}\n");
+                    }
                     if (health != CloudHealth)
                     {
                         if (health == TunnelCloudHealth.Connected) EmitLog("OpenAI control-plane polling verified.\n");

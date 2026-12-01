@@ -86,6 +86,20 @@ enum TunnelCloudHealth: Equatable {
         return evaluate(lastPoll: metric == 0 ? nil : metric, startedAt: startedAt, now: now)
     }
 
+    // A bounded classification only: never persist the health JSON, locator,
+    // executable path, process error text or provider details.
+    static func probeReason(data: Data?, startedAt: TimeInterval, now: TimeInterval,
+                            listenerReady: Bool, failure: String = "probe_unavailable") -> String {
+        guard listenerReady else { return "listener_unready" }
+        guard let data else { return failure }
+        guard let metric = pollMetric(fromJSON: data) else { return "metric_missing_or_invalid" }
+        guard metric == 0 || (metric >= startedAt - 10 && metric <= now + 30) else {
+            return "metric_outside_attempt"
+        }
+        if metric == 0 { return "no_successful_poll" }
+        return now - metric < 120 ? "poll_fresh" : "poll_stale"
+    }
+
     static func evaluate(lastPoll: TimeInterval?, startedAt: TimeInterval,
                          now: TimeInterval) -> TunnelCloudHealth {
         let validPoll = lastPoll.flatMap { poll -> TimeInterval? in
@@ -189,6 +203,7 @@ final class LocalMCPRuntime {
     private var tunnelHealthURLFile: URL?
     private var tunnelStartedAt: TimeInterval = 0
     private var cloudHealth: TunnelCloudHealth = .awaitingPoll
+    private var lastProbeDiagnostic: String?
     private var healthCheckGeneration = UUID()
     private let profileDirectoryOverride: URL?
     private let dataDirectoryOverride: URL?
@@ -800,6 +815,7 @@ final class LocalMCPRuntime {
                   self.state == .running,
                   let file = self.tunnelHealthURLFile else { return }
             var probeData: Data?
+            var failure = "probe_unavailable"
             if let executable = try? self.tunnelClientPath(),
                let result = try? ProcessRunner.run(
                    executable: executable,
@@ -809,15 +825,23 @@ final class LocalMCPRuntime {
                    outputLimitBytes: 16_384,
                    maxTimeoutSeconds: 5,
                    shouldCancel: { [weak self] in self?.isStopRequested ?? true }
-               ),
-               !result.timedOut, !result.stdoutTruncated,
-               let data = result.stdout.data(using: .utf8) {
-                probeData = data
+               ) {
+                if result.timedOut { failure = "probe_timeout" }
+                else if result.stdoutTruncated { failure = "probe_truncated" }
+                else { probeData = result.stdout.data(using: .utf8) }
             }
-            let status = TunnelCloudHealth.evaluateProbe(
-                data: probeData, startedAt: self.tunnelStartedAt,
-                now: Date().timeIntervalSince1970)
-            self.notifyCloudHealth(self.server?.isReady == true ? status : .awaitingPoll)
+            let now = Date().timeIntervalSince1970
+            let listenerReady = self.server?.isReady == true
+            let status = listenerReady ? TunnelCloudHealth.evaluateProbe(
+                data: probeData, startedAt: self.tunnelStartedAt, now: now) : .awaitingPoll
+            let reason = TunnelCloudHealth.probeReason(data: probeData, startedAt: self.tunnelStartedAt,
+                now: now, listenerReady: listenerReady, failure: failure)
+            let diagnostic = "\(attempt.uuidString):\(status):\(reason)"
+            if self.lastProbeDiagnostic != diagnostic {
+                self.lastProbeDiagnostic = diagnostic
+                Self.transportDiagnostics.notice("cloud_probe attempt=\(attempt.uuidString, privacy: .public) status=\(String(describing: status), privacy: .public) reason=\(reason, privacy: .public)")
+            }
+            self.notifyCloudHealth(status)
             self.scheduleControlPlaneHealthCheck(for: attempt, after: 30)
         }
     }
