@@ -338,10 +338,11 @@ public sealed class LocalMcpRuntime : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested(); RequireSuccess(doctorResult, "tunnel-client doctor", sensitive);
 
         }
-        _healthDirectory = Path.Combine(Path.GetTempPath(), "ctcmcp-health-" + Guid.NewGuid().ToString("N"));
+        // Temp cleanup must not remove the locator of a still-running tunnel.
+        _healthDirectory = Path.Combine(profileDirectory, "ctcmcp-health-" + Guid.NewGuid().ToString("N"));
         CommandReceiptLedger.EnsurePrivateFolder(_healthDirectory);
         var locator = Path.Combine(_healthDirectory, "listener.url");
-        using (File.Create(locator)) { }
+        using (new FileStream(locator, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         var started = HealthClock.GetUtcNow();
         SetCloudHealth(TunnelCloudHealth.AwaitingPoll);
         _stalledSince = null;
@@ -371,18 +372,22 @@ public sealed class LocalMcpRuntime : IAsyncDisposable
                 string? failure = "probe_unavailable";
                 try
                 {
-                    var env = TunnelClientEnvironment("", "");
-                    env.Remove("CONTROL_PLANE_API_KEY"); env.Remove("FILEMCP_LOCAL_AUTH_TOKEN");
-                    var result = await ProcessRunner.RunAsync(executable,
-                        ["health", "--url-file", locator, "--require-control-plane-poll", "--json"],
-                        environment: env, timeoutSeconds: 5, outputLimitBytes: 16_384,
-                        cancellationToken: cancellation).ConfigureAwait(false);
-                    if (result.TimedOut) failure = "probe_timeout";
-                    else if (result.StdoutTruncated) failure = "probe_truncated";
+                    if (!File.Exists(locator)) { failure = "locator_missing"; }
                     else
                     {
-                        failure = null;
-                        observation = TunnelCloudHealthPolicy.Parse(result.Stdout);
+                        var env = TunnelClientEnvironment("", "");
+                        env.Remove("CONTROL_PLANE_API_KEY"); env.Remove("FILEMCP_LOCAL_AUTH_TOKEN");
+                        var result = await ProcessRunner.RunAsync(executable,
+                            ["health", "--url-file", locator, "--require-control-plane-poll", "--json"],
+                            environment: env, timeoutSeconds: 5, outputLimitBytes: 16_384,
+                            cancellationToken: cancellation).ConfigureAwait(false);
+                        if (result.TimedOut) failure = "probe_timeout";
+                        else if (result.StdoutTruncated) failure = "probe_truncated";
+                        else
+                        {
+                            failure = null;
+                            observation = TunnelCloudHealthPolicy.Parse(result.Stdout);
+                        }
                     }
                 }
                 catch (OperationCanceledException) { return; }

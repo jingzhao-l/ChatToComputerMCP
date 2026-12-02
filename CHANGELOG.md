@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Keep OpenAI tunnel health locators in private persistent profile storage on both platforms, clean them on transport shutdown, and distinguish a missing locator from a cloud outage. Prevent OS temporary-file cleanup from masking a live connection.
+
 ## [0.7.3] — 2026-12-01
 
 - Verify registry version, commit and integrity metadata before the protected GitHub release; allow up to 45 minutes for accepted npm uploads to become visible, and refuse to publish if the registry version inventory cannot be obtained.

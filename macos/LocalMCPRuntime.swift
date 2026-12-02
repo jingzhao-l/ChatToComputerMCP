@@ -651,7 +651,8 @@ final class LocalMCPRuntime {
         healthCheckGeneration = UUID()
         let attempt = tunnelAttempt
         tunnelStartedAt = Date().timeIntervalSince1970
-        let healthURLFile = try makeTunnelHealthURLFile()
+        let healthURLFile = try Self.makeTunnelHealthURLFile(profileDirectory: profileDirectory)
+        tunnelHealthURLFile = healthURLFile
         let managed = try ProcessRunner.startManaged(
             executable: executable,
             arguments: [
@@ -762,15 +763,18 @@ final class LocalMCPRuntime {
         emitLog("Waiting for Cloudflare to register the tunnel connection. Public hostname \(configuration.cloudflareHostname) must route to this tunnel and, for token tunnels, point at http://127.0.0.1:\(configuration.port) in the Cloudflare dashboard. Command execution: \(configuration.enableCommands ? "enabled" : "disabled").\n")
     }
 
-    private func makeTunnelHealthURLFile() throws -> URL {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "chat-to-computer-mcp-health-\(UUID().uuidString).url")
-        guard FileManager.default.createFile(atPath: path.path, contents: Data(),
-                                             attributes: [.posixPermissions: 0o600]) else {
+    // The OS can purge its temporary directory while the tunnel is still
+    // alive. Keep the per-attempt locator beside the private durable profiles.
+    static func makeTunnelHealthURLFile(profileDirectory: String) throws -> URL {
+        let path = URL(fileURLWithPath: profileDirectory, isDirectory: true)
+            .appendingPathComponent("health-\(UUID().uuidString).url")
+        let descriptor = open(path.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                              S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else {
             throw NSError(domain: "ChatToComputerMCP", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Could not create a private tunnel health locator."])
         }
-        tunnelHealthURLFile = path
+        close(descriptor)
         return path
     }
 
@@ -816,7 +820,9 @@ final class LocalMCPRuntime {
                   let file = self.tunnelHealthURLFile else { return }
             var probeData: Data?
             var failure = "probe_unavailable"
-            if let executable = try? self.tunnelClientPath(),
+            if !FileManager.default.fileExists(atPath: file.path) {
+                failure = "locator_missing"
+            } else if let executable = try? self.tunnelClientPath(),
                let result = try? ProcessRunner.run(
                    executable: executable,
                    arguments: Self.controlPlaneHealthArguments(urlFile: file.path),

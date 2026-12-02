@@ -659,6 +659,24 @@ waitFor({ first.state == .running }, timeout: 5, label: "first runtime")
 first.checkCloudHealthNow()
 waitFor({ first.cloudHealthSnapshot == .connected }, timeout: 8,
         label: "first verified control-plane polling health")
+// Verify the actual live runtime created its locator in the durable
+// private profile directory, not in the system temp directory.
+let locators = try FileManager.default.contentsOfDirectory(at: profileDirectory,
+    includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("health-") && $0.pathExtension == "url" }
+precondition(locators.count == 1, "runtime must own one durable health locator")
+let locator = locators[0]
+let locatorMode = try FileManager.default.attributesOfItem(atPath: locator.path)[.posixPermissions] as? NSNumber
+precondition(locatorMode?.intValue == 0o600, "health locator must be private")
+try FileManager.default.removeItem(at: locator)
+first.checkCloudHealthNow()
+waitFor({ first.cloudHealthSnapshot == .awaitingPoll }, timeout: 8, label: "missing locator is unverified")
+precondition(first.state == .running, "missing locator must not restart transport")
+// Fake tunnel does not consume the URL content; recreate the isolated locator.
+precondition(FileManager.default.createFile(atPath: locator.path, contents: Data(),
+    attributes: [.posixPermissions: 0o600]))
+first.checkCloudHealthNow()
+waitFor({ first.cloudHealthSnapshot == .connected }, timeout: 8, label: "restored locator resumes verification")
+print("runtime-durable-health-locator: ok")
 let pollFixture = root.appendingPathComponent("poll-fixture.json")
 setenv("MCP_TEST_POLL_FILE", pollFixture.path, 1)
 try "{}".write(to: pollFixture, atomically: true, encoding: .utf8)
@@ -732,6 +750,7 @@ second.start(secondConfig)
 waitFor({ isFailed(second.state) }, timeout: 5, label: "profile lock failure")
 first.stop()
 waitFor({ first.state == .stopped }, timeout: 5, label: "first stop")
+precondition(!FileManager.default.fileExists(atPath: locator.path), "stopped runtime leaked its health locator")
 waitFor({ !holdsIdleSleepAssertion() }, timeout: 2, label: "idle sleep assertion released after stop")
 second.start(secondConfig)
 waitFor({ second.state == .running }, timeout: 5, label: "second recovery")
