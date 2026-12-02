@@ -97,3 +97,23 @@ external providers and OS security boundaries must be verified independently.
   after v0.7.2 completes. Keep issue #17 open until actual live observations
   identify the reason for health transitions. Preserve active production
   connections; no unattended forced takeover.
+
+### Maintenance checkpoint — 2026-12-01 (v0.7.3)
+
+- v0.7.2 protected run 46437043652: package and four native gates passed,
+  OIDC upload accepted, registry read-back timed out; GitHub release skipped.
+  npm subsequently confirmed latest 0.7.2, gitHead 36052b8a8fb49deadaf2f5a9dd5c81d94306e94e
+  and SHA-1 3d9a2040cd1d7cc8bf8807f1383a44c42e7a93cc matching the upload.
+  Keep the original tag unchanged and never republish it.
+- PR #29 passed all five Verify jobs and merged as 8d446f5. Both platforms
+  now distinguish stale upstream poll timestamps from failed local probes.
+- Mac current selection is already 0.7.2, signed with the same identity,
+  but the actual running executable and global CLI remain 0.7.1.
+  Production MCP call succeeded; no restart or configuration change.
+- New candidate: require successful version inventory before upload,
+  exact registry metadata and latest read-back after upload, and repeat
+  the registry identity check in the GitHub Release job. Extend the
+  bounded read-back window to 45 minutes; retain all four native gates.
+  Resume from release/v0.7.3-diagnostic-publication-20261201: finish
+  Verify, merge exact head, use a new immutable tag, verify npm and GitHub.
+  No forced service activation while other sessions may be active.

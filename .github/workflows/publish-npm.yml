@@ -276,7 +276,7 @@ jobs:
     name: Publish using npm Trusted Publisher
     needs: [package, macos, macos-intel, windows, windows-arm64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 55
     permissions:
       contents: read
       id-token: write
@@ -300,10 +300,9 @@ jobs:
       - name: Refuse immutable version reuse
         shell: bash
         run: |
-          version="$(node -p "require('./package.json').version")"
-          if npm view "chat-to-computer-mcp@$version" version --json >/dev/null 2>&1; then
-            echo "::error::Version already exists on npm"; exit 1
-          fi
+          set -Eeuo pipefail
+          npm view chat-to-computer-mcp versions --json --prefer-online --fetch-retries=0 --fetch-timeout=10000 > "$RUNNER_TEMP/versions.json"
+          node tests/check_release_order.mjs --unused "$RUNNER_TEMP/versions.json"
       - name: Publish without long-lived npm token
         run: npm publish --access public --tag latest --ignore-scripts
       - name: Verify registry read-back
@@ -311,26 +310,23 @@ jobs:
         run: |
           set -Eeuo pipefail
           version="$(node -p "require('./package.json').version")"
-          # npm can acknowledge the OIDC publish before publish-time malware
-          # scanning makes a new version visible. This is NOT a reason to
-          # re-publish an immutable version or force-push the tag.
-          for retry in $(seq 1 90); do
-            found="$(
-              npm view "chat-to-computer-mcp@$version" version --prefer-online                 --fetch-retries=0 --fetch-timeout=10000 2>/dev/null || true
-            )"
-            latest="$(
-              npm view chat-to-computer-mcp dist-tags.latest --prefer-online                 --fetch-retries=0 --fetch-timeout=10000 2>/dev/null || true
-            )"
-            if [ "$found" = "$version" ] && [ "$latest" = "$version" ]; then
-              echo "Verified npm Registry: chat-to-computer-mcp@$version is latest"
+          # The upload can succeed before npm makes the version visible.
+          # Bound the whole wait, never repeat an accepted immutable upload.
+          deadline=$((SECONDS + 2700))
+          retry=0
+          while (( SECONDS < deadline )); do
+            retry=$((retry + 1))
+            if npm view "chat-to-computer-mcp@$version" version gitHead dist.integrity --json --prefer-online --fetch-retries=0 --fetch-timeout=10000 > "$RUNNER_TEMP/published.json" 2>/dev/null &&
+               npm view chat-to-computer-mcp dist-tags.latest --json --prefer-online --fetch-retries=0 --fetch-timeout=10000 > "$RUNNER_TEMP/latest.json" 2>/dev/null &&
+               node tests/check_release_order.mjs --published "$GITHUB_SHA" "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/latest.json" 2>/dev/null; then
               exit 0
             fi
-            if [ $((retry % 6)) -eq 0 ]; then
-              echo "Published tarball accepted; Registry still processing version $version ($retry checks)."
+            if (( retry % 6 == 0 )); then
+              echo "Accepted upload; exact registry publication not yet verified ($retry checks)."
             fi
-            sleep 8
+            sleep 10
           done
-          echo "::error::npm accepted the upload, but the version/latest dist-tag did not become public within the verification window. Check Registry and publish-time scanning; do NOT re-publish or reuse the immutable version."
+          echo "::error::Accepted npm upload not verified within 45 minutes. Inspect version, commit, integrity and latest; do NOT re-publish or reuse the immutable version."
           exit 1
 
   github-release:
@@ -356,8 +352,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           version="${GITHUB_REF_NAME#v}"
-          latest="$(npm view chat-to-computer-mcp dist-tags.latest --prefer-online --fetch-retries=0)"
-          test "$latest" = "$version" || { echo "::error::npm latest changed; refusing to mark an older GitHub release latest"; exit 1; }
+          npm view "chat-to-computer-mcp@$version" version gitHead dist.integrity --json --prefer-online --fetch-retries=0 --fetch-timeout=10000 > "$RUNNER_TEMP/published.json"
+          npm view chat-to-computer-mcp dist-tags.latest --json --prefer-online --fetch-retries=0 --fetch-timeout=10000 > "$RUNNER_TEMP/latest.json"
+          node tests/check_release_order.mjs --published "$GITHUB_SHA" "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/latest.json"
           python3 - "$version" <<'PY'
           import sys
           from pathlib import Path

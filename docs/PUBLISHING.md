@@ -73,15 +73,15 @@ The job verifies that:
 4. npm CLI and local installer tests pass.
 5. The package content manifest contains required sources (including the CUA backend, optional worker and lockfile) and no generated build artifacts.
 6. Native Mac/Windows quality gates include base schema and permission checks, native HTTP/runtime and installer regressions, Intel Mac vendor integrity and base gateway tests, native Windows ARM64 base runtime and clean installation, plus native CUA protocol and checksum-pinned real-driver negotiation and platform-native permission diagnostics on all four architectures, and the real Chromium / Guest transport regression on the primary Mac and Windows jobs.
-7. The same registry version has not already been published.
+7. A successful registry version inventory confirms that the same version has not already been published. A network or authentication failure is not evidence of absence.
 
-Stable publish workflows share one concurrency group and must advance the current registry latest; stale and equal versions fail closed. It then publishes to the npm `latest` dist-tag using GitHub Actions OIDC, followed by a registry read-back. The tag alone does not produce a Mac/Windows installer binary: recipients compile natively from the npm package.
+Stable publish workflows share one concurrency group and must advance the current registry latest; stale and equal versions fail closed. It then publishes to the npm `latest` dist-tag using GitHub Actions OIDC, followed by a registry read-back (bounded to 45 minutes after upload, verifying the exact version, Git commit, SHA-512 integrity metadata and latest tag). The tag alone does not produce a Mac/Windows installer binary: recipients compile natively from the npm package.
 
 **Do not reuse a published npm version.** If a verification or publishing attempt fails after npm accepted the tarball, inspect registry state before retrying. A new publication requires a new version number.
 
 After the registry confirms the exact version and latest dist-tag, a separate
 least-privilege GitHub Release job publishes the immutable tag with the matching
-CHANGELOG section. A failed native or npm gate cannot publish that release. The release job rechecks npm latest before marking GitHub latest and reads back the resulting GitHub release tag.
+CHANGELOG section. A failed native or npm gate cannot publish that release. The release job independently rechecks the same registry identity and npm latest before marking GitHub latest and reads back the resulting GitHub release tag.
 
 ## Optional GitHub release asset
 
@@ -122,3 +122,7 @@ initial 32-second Registry read-back gate timed out while npm was processing
 the package. The workflow now waits longer and checks both the version and
 latest dist-tag; an accepted upload must never be repeated merely because
 its publication scan has not finished.
+
+### v0.7.2 partial publication
+
+The four native gates passed for immutable v0.7.2. The OIDC upload was accepted on 2026-11-30, but registry read-back timed out after 90 checks. On 2026-12-01 npm latest, gitHead and SHA-1 matched the original tag and upload log. GitHub Release remained skipped. Do not retry that upload or move the tag; use a new stable release through all gates.
