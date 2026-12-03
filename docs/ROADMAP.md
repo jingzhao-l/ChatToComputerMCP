@@ -117,3 +117,34 @@ external providers and OS security boundaries must be verified independently.
   Resume from release/v0.7.3-diagnostic-publication-20261201: finish
   Verify, merge exact head, use a new immutable tag, verify npm and GitHub.
   No forced service activation while other sessions may be active.
+
+### Maintenance checkpoint — 2026-12-02 (v0.7.3 publication / durable health locator)
+
+- PR #30 exact head ec26af08a3a67f68e681e59296008d496d439382 passed
+  all five Verify jobs (46664024096); merged as
+  84ce7d9e779f37c2fc4800b65e3d1f39db2e546d. New immutable v0.7.3 tag
+  triggered protected publication run 46907944227. Verify official npm and
+  GitHub read-back before reporting release, never repeat an accepted upload.
+- P1 issue #17: actual long-running v0.7.1 app and tunnel PIDs 70966/71060
+  remained live for more than four days. The exact per-attempt health URL
+  file referenced by the tunnel argv was absent, but the same child's unique
+  loopback admin listener reported a successful cloud poll 1.37 s old;
+  an actual MCP call worked and unauthenticated local HTTP returned 401.
+  This establishes a local health-observation failure, not the historical
+  disconnect root cause or the identity of the file remover.
+- Both platforms now allocate private per-attempt locators under persistent
+  profile storage, classify locator_missing without fabricating stale-poll
+  evidence, and retain cleanup on transport exit. Added native lifecycle
+  regressions and reproduced lost-locator behavior against the actual
+  vendored binary in isolation; restoring its locator recovered observation
+  without restarting polling. Actual extracted Swift allocator compiled and
+  passed private-mode/unique-path/cleanup/missing-parent assertions; npm
+  22/22; actual binary TCP fault recovery passed (5 resets, 7 polls).
+  Native full-suite and Windows execution remain CI gates.
+- A narrowly scoped attempted restoration of the live v0.7.1 locator did
+  not meet the strict second-poll advancement check within the sample
+  window and was rolled back; no live service restart or configuration
+  change. Keep issue #17 open. Resume from the durable-health-locator
+  branch, verify its four-architecture CI and exact head; no new tag until
+  the v0.7.3 publication is settled. Physical Windows and real desktop
+  CUA acceptance remain separate. Preserve concurrent production sessions.

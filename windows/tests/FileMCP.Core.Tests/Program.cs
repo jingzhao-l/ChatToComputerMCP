@@ -801,6 +801,16 @@ internal static partial class Program
             File.WriteAllText(pollFile, System.Text.Json.JsonSerializer.Serialize(new { control_plane_poll = new { value = stamp } }));
             await WaitHealthAsync(runtime, TunnelCloudHealth.Connected);
             Assert(File.Exists(Path.Combine(profiles, "runtime-test.yaml")), "isolated profile created");
+            var locatorDirectory = Directory.GetDirectories(profiles, "ctcmcp-health-*").Single();
+            var locator = Path.Combine(locatorDirectory, "listener.url");
+            Assert(File.Exists(locator), "runtime locator is under durable profiles");
+            File.Delete(locator);
+            await WaitHealthAsync(runtime, TunnelCloudHealth.AwaitingPoll);
+            Assert(runtime.State.Status == LocalMcpRuntimeStatus.Running, "missing locator is not a transport stall");
+            File.WriteAllText(locator, "");
+            await WaitHealthAsync(runtime, TunnelCloudHealth.Connected);
+            Assert(logs.ToString().Contains("reason=locator_missing"), "missing locator diagnostic");
+
             var captureText = File.ReadAllText(capture);
             Assert(captureText.Contains("X-FileMCP-Local-Token: env:FILEMCP_LOCAL_AUTH_TOKEN"), "local auth header env indirection");
             Assert(!captureText.Contains("LOG_HTTP_RAW_UNSAFE=true", StringComparison.Ordinal) && !captureText.Contains("MCP_SERVER_URL=http://evil", StringComparison.Ordinal), "dangerous tunnel env not inherited");
@@ -827,6 +837,8 @@ internal static partial class Program
             watch.Restart();
             while (runtime.State.Status != LocalMcpRuntimeStatus.Running && watch.Elapsed < TimeSpan.FromSeconds(12)) await Task.Delay(50);
             Assert(runtime.State.Status == LocalMcpRuntimeStatus.Running, "transport recovers");
+            Assert(!Directory.Exists(locatorDirectory), "exited transport locator cleaned");
+            Assert(Directory.GetDirectories(profiles, "ctcmcp-health-*").Length == 1, "recovery owns a fresh locator");
             File.WriteAllText(Path.Combine(workspace, "release"), "");
             watch.Restart();
             var finished = false;
@@ -860,6 +872,7 @@ internal static partial class Program
             Assert(runtime.State.Status == LocalMcpRuntimeStatus.Starting, "idle stalled transport restarts");
             await runtime.StopAsync();
             Assert(runtime.State.Status == LocalMcpRuntimeStatus.Stopped, "runtime stopped");
+            Assert(Directory.GetDirectories(profiles, "ctcmcp-health-*").Length == 0, "stop cleans durable locator");
         }
         finally
         {

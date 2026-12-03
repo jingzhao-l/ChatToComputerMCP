@@ -59,11 +59,16 @@ On both platforms, a missing, malformed or implausible poll metric returns to
 Connecting (unverified), not Reconnecting: a failed local diagnostic is not
 proof of a stalled cloud transport. Automatic recovery requires a current
 valid stale-poll observation; a later valid probe can restore Connected.
-For diagnosis, the next-release cloud probe emits a bounded `cloud_probe`
+For diagnosis, the cloud probe emits a bounded `cloud_probe`
 classification only when its health/reason changes (also on a new tunnel
 attempt). Look in the macOS transport system log or Windows Activity log.
 `listener_unready` identifies local listener readiness; `probe_unavailable`,
 `probe_timeout`, and `probe_truncated` identify failed local probes;
+`locator_missing` means the per-attempt local health URL file is absent, not
+that cloud polling failed. The locator is stored under the private persistent
+tunnel-profile directory rather than OS temporary storage and is removed
+when its owning transport stops. This prevents temporary-file cleanup from
+leaving an otherwise live tunnel indefinitely unverified.
 `metric_missing_or_invalid` and `metric_outside_attempt` identify unusable
 observations; `no_successful_poll`, `poll_stale` and `poll_fresh` describe
 valid poll evidence. These labels do not disclose raw output or credentials,

@@ -143,6 +143,22 @@ def main() -> None:
                     assert poll_timestamp(initial) > 0
                     assert child.poll() is None
 
+                    # A temporary-file cleaner can remove this locator
+                    # while the actual cloud polling process stays healthy.
+                    locator_bytes = health_url.read_bytes()
+                    assert locator_bytes.strip().startswith(b"http://127.0.0.1:")
+                    health_url.unlink()
+                    missing = health_snapshot(health_url, env)
+                    assert poll_timestamp(missing) == 0
+                    before = counters()[0]
+                    assert wait_for(lambda: counters()[0] > before, 5.0), "polling ceased with locator loss"
+                    assert child.poll() is None
+                    with health_url.open("xb") as restored:
+                        restored.write(locator_bytes)
+                    assert wait_for(lambda: poll_timestamp(health_snapshot(health_url, env)) > 0,
+                                    5.0), "restored locator did not resume health verification"
+                    print("tunnel-health-locator-loss: ok (polling stayed live; locator restoration recovered observation)")
+
                     # Inject a genuine TCP connection reset on the isolated
                     # control plane; the production tunnel is not affected.
                     with GUARD:
