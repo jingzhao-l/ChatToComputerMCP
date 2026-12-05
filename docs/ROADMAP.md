@@ -148,3 +148,26 @@ external providers and OS security boundaries must be verified independently.
   branch, verify its four-architecture CI and exact head; no new tag until
   the v0.7.3 publication is settled. Physical Windows and real desktop
   CUA acceptance remain separate. Preserve concurrent production sessions.
+
+### Maintenance checkpoint — 2026-12-03 (durable locator release)
+
+- v0.7.3 protected publication run 46907944227 completed all seven jobs
+  successfully; public GitHub release published 2026-12-02T15:15:34Z,
+  npm latest and exact gitHead 84ce7d9e779f37c2fc4800b65e3d1f39db2e546d
+  verified. The four native architecture gates and registry read-back passed.
+- PR #31 exact head b1c794971c5bb54cde7650953650d38fb689131d passed
+  all five Verify checks, reviewed and merged as
+  1d111f66e563b04f5d352a424b19382d12a01255. Durable private locator and
+  missing-locator diagnostics now on main; prepare v0.7.4 with synchronized
+  version metadata. Require Verify on the release candidate and protected
+  OIDC publication from its eventual exact main merge commit.
+- Actual live Mac process remains v0.7.1 (PID 70966, over five days uptime),
+  even though the next-launch selection is v0.7.3; global CLI remains
+  v0.7.1. Successful actual MCP call. Do not interrupt active sessions.
+  Issue #17 stays open; distinguish evidence of local locator loss from
+  an actual remote outage. Physical Windows and desktop CUA acceptance
+  remain separate.
+- Resume from release/v0.7.4-durable-health-20261203: verify exact head,
+  merge only on green native gates, push a new immutable v0.7.4 tag,
+  verify both registry and GitHub release, and validate safe installation
+  without forcing live activation.
