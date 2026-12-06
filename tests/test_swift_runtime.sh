@@ -81,6 +81,37 @@ if grep -Fq "$LOCAL_AUTH_PROFILE_TOKEN" "$LOCAL_AUTH_PROFILE" || \
 fi
 echo "tunnel-client-local-auth-env: ok"
 
+# Use a native fixture, not a Python interpreter with variable startup cost.
+# The handshake proves that the descendant escaped the parent group before
+# parent exit. It holds both output descriptors past the drain deadline.
+cat >"$TMP_DIR/detached-writer.c" <<'C'
+#include <unistd.h>
+#include <stdlib.h>
+#include <sys/types.h>
+int main(void) {
+    int ready[2];
+    if (pipe(ready) != 0) return 1;
+    pid_t child = fork();
+    if (child < 0) return 2;
+    if (child == 0) {
+        close(ready[0]);
+        if (setsid() < 0 || write(ready[1], "x", 1) != 1) _exit(3);
+        close(ready[1]);
+        sleep(5);
+        (void)write(STDOUT_FILENO, "late\n", 5);
+        _exit(0);
+    }
+    close(ready[1]);
+    char byte;
+    if (read(ready[0], &byte, 1) != 1 || byte != 'x') return 4;
+    close(ready[0]);
+    if (write(STDOUT_FILENO, "parent-out\n", 11) != 11) return 5;
+    if (write(STDERR_FILENO, "parent-err\n", 11) != 11) return 6;
+    return 0;
+}
+C
+cc -Wall -Wextra -Werror -o "$TMP_DIR/detached-writer" "$TMP_DIR/detached-writer.c"
+
 cat >"$TMP_DIR/main.swift" <<'SWIFT'
 import Foundation
 import Darwin
@@ -200,19 +231,15 @@ print("slow-pipe-reader-callback: ok")
 // A detached descendant can hold both pipe writers beyond the parent's
 // exit and the drain deadline. The old waiter closed a FileHandle while
 // its reader was blocked in read(), causing SIGABRT on the next iteration.
-let detachedWriter = """
-import subprocess, sys
-subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5); print('late', flush=True)"], start_new_session=True)
-print("parent-out", flush=True)
-print("parent-err", file=sys.stderr, flush=True)
-"""
-let detachedStart = Date()
-let detached = try ProcessRunner.run(executable: "/usr/bin/python3",
-    arguments: ["-c", detachedWriter], timeoutSeconds: 5)
+let detachedWriter = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MCP_TEST_FIXTURE_DIR"]!)
+    .appendingPathComponent("detached-writer").path
+let detachedStart = ProcessInfo.processInfo.systemUptime
+let detached = try ProcessRunner.run(executable: detachedWriter,
+    arguments: [], timeoutSeconds: 5)
 precondition(detached.exitCode == 0 && !detached.timedOut)
 precondition(detached.stdout.contains("parent-out") && detached.stderr.contains("parent-err"))
 precondition(detached.stdoutTruncated && detached.stderrTruncated, "incomplete pipe output must be disclosed")
-precondition(Date().timeIntervalSince(detachedStart) < 4.5, "pipe drain did not stop within its budget")
+precondition(ProcessInfo.processInfo.systemUptime - detachedStart < 4.5, "pipe drain did not stop within its budget")
 Thread.sleep(forTimeInterval: 3.5)
 let afterDetached = try ProcessRunner.run(executable: "/bin/echo", arguments: ["still-alive"],
     timeoutSeconds: 3)
@@ -221,8 +248,8 @@ precondition(afterDetached.stdout == "still-alive\n", "runner unusable after det
 let detachedManagedExited = DispatchSemaphore(value: 0)
 let detachedManagedLock = NSLock()
 var detachedManagedOutput = ""
-let detachedManaged = try ProcessRunner.startManaged(executable: "/usr/bin/python3",
-    arguments: ["-c", detachedWriter],
+let detachedManaged = try ProcessRunner.startManaged(executable: detachedWriter,
+    arguments: [],
     onOutput: { text in
         detachedManagedLock.lock(); defer { detachedManagedLock.unlock() }
         detachedManagedOutput += text
@@ -344,6 +371,32 @@ for index in 0..<12 {
 precondition(parallel.wait(timeout: .now() + 15) == .success)
 precondition(failures.value == 0, "parallel child isolation or output failed")
 print("parallel-process-descriptor-isolation: ok")
+
+// Exercise the actual supported 12-command concurrency with inherited
+// writers and synchronous callers waiting on readers. No shared Dispatch
+// pool thread may be required to retire a blocking pipe.
+let detachedParallel = DispatchGroup()
+let detachedFailures = ParallelFailures()
+for _ in 0..<12 {
+    detachedParallel.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+        defer { detachedParallel.leave() }
+        let start = ProcessInfo.processInfo.systemUptime
+        let result = try? ProcessRunner.run(executable: detachedWriter,
+            arguments: [], timeoutSeconds: 5)
+        if result?.exitCode != 0 || result?.timedOut != false ||
+            result?.stdout.contains("parent-out") != true ||
+            result?.stderr.contains("parent-err") != true ||
+            result?.stdoutTruncated != true || result?.stderrTruncated != true ||
+            ProcessInfo.processInfo.systemUptime - start >= 4.5 {
+            detachedFailures.add()
+        }
+    }
+}
+precondition(detachedParallel.wait(timeout: .now() + 10) == .success,
+    "concurrent inherited pipe drains did not complete")
+precondition(detachedFailures.value == 0, "concurrent inherited pipe drain failed")
+print("parallel-detached-pipe-drain: ok")
 SWIFT
 
 swiftc -o "$TMP_DIR/process-test" \
@@ -1708,6 +1761,9 @@ printf '%s' "$SAFE_TOOLS" | grep -q '"name":"repo_overview"'
 printf '%s' "$SAFE_TOOLS" | grep -q '"name":"batch_read"'
 printf '%s' "$SAFE_TOOLS" | grep -q '"name":"apply_patch"'
 printf '%s' "$SAFE_TOOLS" | grep -q '"name":"workspace_context"'
+# CUA discovery must not depend on shell permission or a modern client.
+# Listing a tool is not a grant to use it.
+printf '%s' "$SAFE_TOOLS" | python3 -c 'import json,sys; names=[t["name"] for t in json.load(sys.stdin)["result"]["tools"] if t["name"].startswith("cua_")]; expected={"cua_capabilities","cua_list_apps","cua_launch_app","cua_list_windows","cua_create_session","cua_list_sessions","cua_observe","cua_act","cua_verify","cua_receipt_status","cua_stop_session","cua_extension_list","cua_extension_open","cua_extension_call","cua_extension_close"}; assert len(names)==len(expected) and set(names)==expected,names; print("legacy-CUA-discovery-without-shell: ok")'
 
 INVALID_CODEX_MESSAGES="$(curl -fsS -X POST "$SAFE_BASE_URL" \
     -H 'Content-Type: application/json' \

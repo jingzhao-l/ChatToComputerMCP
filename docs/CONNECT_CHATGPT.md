@@ -67,6 +67,18 @@ For multiple approved workspaces, ask it to call `list_workspaces`, then `read_f
 
 Confirm that ChatGPT actually calls the tools and that the app's **Activity** page records the call. **Connected alone does not mean end-to-end verification passed.** Keep the app running for future calls.
 
+For optional CUA, first check `chat-to-computer-mcp cua status`, then ask the
+new chat to call `cua_capabilities` without performing any action. The host
+advertises 15 `cua_*` tools independently of the shell setting; a missing
+tool in the chat is different from an advertised tool returning a local
+authorization or OS-permission error. If absent, refresh/rescan the existing
+plugin's imported tool definitions (where available), review the tool list and
+test in a new chat. Do not delete an active connector, enable Guest, grant
+new applications or restart the host merely to refresh the catalog. If the
+tool remains absent, record the server version and imported tool names;
+client-side import/filtering and tunnel discovery still need separate verification.
+
+
 ## Optional alternative: Cloudflare Tunnel (macOS and Windows)
 
 Both native apps support Cloudflare if you prefer a public HTTPS hostname rather than OpenAI's private Tunnel:

@@ -171,3 +171,33 @@ external providers and OS security boundaries must be verified independently.
   merge only on green native gates, push a new immutable v0.7.4 tag,
   verify both registry and GitHub release, and validate safe installation
   without forcing live activation.
+
+### Maintenance checkpoint — 2026-12-06 (process-drain recovery and catalog parity)
+
+- Immutable v0.7.4 tag points to bc95c66ee472a0277b8079e9737b4fbc2b092485.
+  Protected publication run 47457973209 failed the macOS ARM64 runtime
+  pipe-drain timing assertion; npm and GitHub Release were skipped. Do not
+  move or reuse the tag. Registry latest, public release, selected Mac app,
+  running Mac executable and global CLI remain v0.7.3 at this checkpoint.
+- Continue the existing fix/pipe-reader-scheduling-20261205 worktree:
+  blocking Swift readers/waiters now own threads rather than blocking a
+  shared Dispatch pool. Deadlines use monotonic uptime. A synchronized
+  native detached-writer fixture retains the original 4.5 s budget and
+  exercises 12 concurrent drains, without relaxing cleanup semantics.
+  Local exact-source Swift process suite exited zero on 2026-12-06,
+  including 12-way descriptor isolation and inherited-writer draining.
+  npm 22/22 passed; package dry run contains 125 files, no scratch outputs.
+  Previous isolated full-runtime log reached the final HTTP parallel and
+  independent-cancellation checks, but its outer exit status was not
+  retained. Require complete native Verify and protected publication gates.
+- Both source catalogs contain exactly the same 15 CUA tools. Legacy HTTP
+  discovery with shell disabled succeeded in the earlier Mac runtime log;
+  exact-name assertions now cover both native platforms, and Windows
+  execution remains a CI gate. Current connected ChatGPT chat exposes 26
+  non-CUA tools and zero CUA tools: cloud connector import/discovery remains
+  unresolved. Do not describe catalog source/tests as live cloud CUA
+  acceptance. Existing grants, Guest opt-in and OS permissions unchanged.
+- Resume from the v0.7.5 candidate's exact pushed head and PR checks.
+  No published version or live service restart until the relevant gates
+  pass. Issue #17 stays open; real desktop CUA and physical Windows remain
+  separately unverified. Retain v0.7.3 for safe rollback.

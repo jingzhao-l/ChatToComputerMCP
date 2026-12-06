@@ -737,6 +737,18 @@ internal static partial class Program
             new[] { "file_info", "create_directory", "copy_file", "move_file",
                     "search_code", "repo_overview", "batch_read" }.All(legacyNames.Contains) &&
             !legacyNames.Contains("run_command"), "legacy tools list contains scoped safe operations");
+        // Shell permission and protocol version must not hide the optional CUA
+        // catalog; actual CUA dispatch remains subject to its own local grants.
+        var expectedCuaNames = new[] {
+            "cua_capabilities", "cua_list_apps", "cua_launch_app", "cua_list_windows",
+            "cua_create_session", "cua_list_sessions", "cua_observe", "cua_act",
+            "cua_verify", "cua_receipt_status", "cua_stop_session",
+            "cua_extension_list", "cua_extension_open", "cua_extension_call", "cua_extension_close"
+        };
+        Assert(legacyNames.Where(name => name.StartsWith("cua_", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal).SetEquals(expectedCuaNames),
+            "legacy CUA catalog is complete with shell disabled");
+        Console.WriteLine("windows-legacy-CUA-discovery-without-shell: ok");
 
         var modernHeaders = AuthHeaders(token); modernHeaders["MCP-Protocol-Version"] = FileMcpConstants.ModernProtocolVersion; modernHeaders["Mcp-Method"] = "tools/list";
         var modernBody = new JsonObject

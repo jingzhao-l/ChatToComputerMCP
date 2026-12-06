@@ -108,11 +108,16 @@ final class ProcessRunner {
     static let defaultCommandTimeoutSeconds = 30
     static let defaultOutputLimitBytes = 1_000_000
 
-    fileprivate static let readerQueue = DispatchQueue(
-        label: "com.filemcp.process-reader",
-        qos: .utility,
-        attributes: .concurrent
-    )
+    // These workers block in poll/read or waitpid. Do not put them on
+    // the shared Dispatch pool: concurrent command callers can themselves
+    // be waiting for these workers, and a long-running managed tunnel can
+    // occupy a pool thread indefinitely. Each spawned process owns two
+    // readers (and, for a managed process, one waiter) until cleanup.
+    fileprivate static func startBlockingWorker(_ body: @escaping () -> Void) {
+        let thread = Thread(block: body)
+        thread.qualityOfService = .utility
+        thread.start()
+    }
 
     static func run(
         executable: String,
@@ -145,13 +150,13 @@ final class ProcessRunner {
         drain(handles.stderrRead, into: stderrBuffer, group: readers, control: drainControl, onOutput: { onOutput?($0, true) })
 
         let timeout = max(1, min(timeoutSeconds, maxTimeoutSeconds))
-        let deadline = Date().addingTimeInterval(TimeInterval(timeout))
+        let deadline = ProcessInfo.processInfo.systemUptime + TimeInterval(timeout)
         var status: Int32 = 0
         var timedOut = false
         var didExit = false
         var cancellationRequested = false
 
-        while Date() < deadline {
+        while ProcessInfo.processInfo.systemUptime < deadline {
             if shouldCancel?() == true {
                 cancellationRequested = true
                 break
@@ -457,7 +462,7 @@ final class ProcessRunner {
         onOutput: ((Data) -> Void)? = nil
     ) {
         group.enter()
-        readerQueue.async {
+        startBlockingWorker {
             defer { group.leave() }
             let complete = readPipe(handle, control: control) { chunk in
                 buffer.append(chunk)
@@ -473,8 +478,8 @@ final class ProcessRunner {
             return
         }
 
-        let deadline = Date().addingTimeInterval(graceSeconds)
-        while Date() < deadline {
+        let deadline = ProcessInfo.processInfo.systemUptime + graceSeconds
+        while ProcessInfo.processInfo.systemUptime < deadline {
             if killpg(pid, 0) != 0 && errno == ESRCH {
                 return
             }
@@ -549,7 +554,7 @@ final class ManagedProcess {
     private func startReaders() {
         for handle in [stdoutRead, stderrRead] {
             readerGroup.enter()
-            ProcessRunner.readerQueue.async { [readerGroup, drainControl, onOutput, sensitiveValues] in
+            ProcessRunner.startBlockingWorker { [readerGroup, drainControl, onOutput, sensitiveValues] in
                 defer { readerGroup.leave() }
                 var pending = Data()
                 let redactor = StreamingSecretRedactor(secrets: sensitiveValues)
@@ -582,7 +587,7 @@ final class ManagedProcess {
 
     private func startWaiter() {
         let targetPID = pid
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        ProcessRunner.startBlockingWorker { [weak self] in
             var status: Int32 = 0
             while true {
                 let result = waitpid(targetPID, &status, 0)
