@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.7.5] — 2026-12-06
+
+- Isolate blocking macOS subprocess readers and managed waiters from the shared dispatch pool; use monotonic deadlines for command timeout and process-group termination. Preserve reader-owned handles and terminal-output ordering.
+- Make detached-pipe regression fixtures native and synchronized, retain the original timing budget and test 12 concurrent drains.
+- Verify all 15 CUA tool names on legacy MCP with shell disabled on macOS and Windows, as well as the existing modern MCP contract; clarify connector refresh versus local CUA authorization.
+- Supersedes the unpublished v0.7.4 tag (native ARM64 quality gate failed). Includes durable private tunnel-health locators.
+
 ## [0.7.4] — 2026-12-03
 
 - Keep OpenAI tunnel health locators in private persistent profile storage on both platforms, clean them on transport shutdown, and distinguish a missing locator from a cloud outage. Prevent OS temporary-file cleanup from masking a live connection.
