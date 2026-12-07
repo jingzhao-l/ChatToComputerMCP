@@ -83,6 +83,24 @@ macOS may prompt again after a code-signing identity change. Review and approve 
 
 Check whether the original `local.filemcp` LaunchAgent is loaded. The new installation refuses potentially competing profiles by default. Configure a genuinely distinct profile and perform a deliberate migration before enabling automatic connections.
 
+### CUA tools are missing from a connected cloud chat
+
+When this build receives an authenticated MCP `tools/list` request, Activity
+records a `catalog_discovery` line with the protocol family, listener role,
+principal class, total tool count, CUA tool count and serialized response
+size. For the ordinary host, expect `listener=host` and `cua=15` independently
+of shell permission. `principal=shared_or_local` does not identify a chat;
+`verified_client` identifies the authentication class, not a conversation.
+No tokens, client IDs, request bodies, tool arguments or workspace paths
+are logged by this diagnostic. Unauthorized requests do not produce it.
+
+Refresh the existing connector's tool metadata and compare the local Activity
+event with the client's imported tools. A missing event is not proof of a
+specific transport failure (the client may reuse its saved catalog). An event
+with all 15 CUA tools proves only local response generation, not delivery,
+cloud import, OS permissions or successful CUA execution. Do not enable
+Guest, grant additional apps or disable authentication just to discover tools.
+
 ### macOS intermittent disconnection
 
 When the gateway is available again, inspect the gateway crash reports in

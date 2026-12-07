@@ -1428,7 +1428,11 @@ let safeGitServer = try LocalMCPServer(
     enableGitPush: true,
     enableCodexHistory: true,
     localAuthToken: localAuthToken,
-    log: { _ in }
+    log: { message in
+        if message.hasPrefix("catalog_discovery ") {
+            try! message.write(to: root.deletingLastPathComponent().appendingPathComponent("safe-catalog-event"), atomically: true, encoding: .utf8)
+        }
+    }
 )
 let server = try LocalMCPServer(
     port: 18088,
@@ -1439,7 +1443,11 @@ let server = try LocalMCPServer(
     enableGitPush: true,
     enableCodexHistory: true,
     localAuthToken: localAuthToken,
-    log: { _ in }
+    log: { message in
+        if message.hasPrefix("catalog_discovery ") {
+            try! message.write(to: root.deletingLastPathComponent().appendingPathComponent("main-catalog-event"), atomically: true, encoding: .utf8)
+        }
+    }
 )
 let cloudflareSecret = String(repeating: "b", count: 64)
 let cloudflareServer = try LocalMCPServer(
@@ -1764,6 +1772,16 @@ printf '%s' "$SAFE_TOOLS" | grep -q '"name":"workspace_context"'
 # CUA discovery must not depend on shell permission or a modern client.
 # Listing a tool is not a grant to use it.
 printf '%s' "$SAFE_TOOLS" | python3 -c 'import json,sys; names=[t["name"] for t in json.load(sys.stdin)["result"]["tools"] if t["name"].startswith("cua_")]; expected={"cua_capabilities","cua_list_apps","cua_launch_app","cua_list_windows","cua_create_session","cua_list_sessions","cua_observe","cua_act","cua_verify","cua_receipt_status","cua_stop_session","cua_extension_list","cua_extension_open","cua_extension_call","cua_extension_close"}; assert len(names)==len(expected) and set(names)==expected,names; print("legacy-CUA-discovery-without-shell: ok")'
+
+grep -Eq '^catalog_discovery protocol=legacy listener=host principal=shared_or_local tools=[0-9]+ cua=15 bytes=[0-9]+$' "$TMP_DIR/safe-catalog-event"
+# Wrong credentials must not generate a fresh discovery event.
+rm "$TMP_DIR/safe-catalog-event"
+command curl -sS -o /dev/null -w '%{http_code}' -X POST "$SAFE_BASE_URL" \
+    -H 'Content-Type: application/json' \
+    -H 'X-FileMCP-Local-Token: wrong-fixture-token' \
+    -d '{"jsonrpc":"2.0","id":392,"method":"tools/list","params":{}}' | grep -qx 401
+[ ! -e "$TMP_DIR/safe-catalog-event" ]
+echo "legacy-catalog-diagnostic-auth-boundary: ok"
 
 INVALID_CODEX_MESSAGES="$(curl -fsS -X POST "$SAFE_BASE_URL" \
     -H 'Content-Type: application/json' \
@@ -2830,6 +2848,8 @@ printf '%s' "$TOOLS" | grep -q '"cacheScope":"private"'
 printf '%s' "$TOOLS" | grep -q '"name":"read_file"'
 printf '%s' "$TOOLS" | grep -q '"name":"read_file_range"'
 printf '%s' "$TOOLS" | python3 tests/assert_mcp_tools.py
+grep -Eq '^catalog_discovery protocol=modern listener=host principal=shared_or_local tools=[0-9]+ cua=15 bytes=[0-9]+$' "$TMP_DIR/main-catalog-event"
+echo "modern-catalog-diagnostic: ok"
 
 MODERN_CALL="$(curl -fsS -X POST "$BASE_URL" \
     -H 'Content-Type: application/json' \

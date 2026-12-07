@@ -201,3 +201,27 @@ external providers and OS security boundaries must be verified independently.
   No published version or live service restart until the relevant gates
   pass. Issue #17 stays open; real desktop CUA and physical Windows remain
   separately unverified. Retain v0.7.3 for safe rollback.
+
+
+### Maintenance checkpoint — 2026-12-07 (v0.7.5 release and catalog diagnostics)
+
+- PR #33 exact head 54f017ac2aca6beb92d20bd28db93037643c7d07 passed
+  five Verify jobs (47664278523) and was merged as
+  7dd32910e61d182d267f8b482aae06b736fc6b77, with identical source tree.
+  New immutable v0.7.5 tag points there; protected publication run 47840240963
+  started. At check time npm/GitHub and live Mac app/CLI remain v0.7.3.
+  Verify registry, release and safe upgrade before claiming publication or
+  activation. Never reuse the failed v0.7.4 tag.
+- Actual current Chat connector still exposes zero CUA tools. Add equivalent
+  authenticated tools/list diagnostic on both platforms to distinguish local
+  response generation from cloud delivery/import. Record only counts, byte
+  size and fixed classifications; reject unauthenticated requests without
+  an event. Keep all schemas, grants, Guest opt-in and auth boundaries intact.
+  Native Windows execution and full native CI remain required; do not equate
+  this diagnostic with cloud CUA or real desktop acceptance. Continue
+  fix/catalog-discovery-telemetry-20261207; do not interrupt production.
+
+  Isolated final Swift HTTP run: legacy/modern each 42 tools including 15
+  CUA with shell disabled; wrong credentials returned 401 without event;
+  compile with warnings-as-errors passed. Evidence SHA-256 677229f07d3a30ac6fc7698ac2ba26c295d1ef78e0d854432f86a2aa3ea4fbcf.
+  npm 22/22; no Windows physical test or live cloud import acceptance.

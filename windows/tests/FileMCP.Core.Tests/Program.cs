@@ -685,7 +685,9 @@ internal static partial class Program
     {
         var workspace = Path.Combine(root, "http"); Directory.CreateDirectory(workspace); File.WriteAllText(Path.Combine(workspace, "hello.txt"), "hello");
         var port = FreePort(); var token = new string('a', 64);
-        await using var server = new LocalMcpServer((ushort)port, workspace, "", "", false, token, _ => { });
+        var catalogEvents = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var server = new LocalMcpServer((ushort)port, workspace, "", "", false, token,
+            message => { if (message.StartsWith("catalog_discovery ", StringComparison.Ordinal)) catalogEvents.Enqueue(message); });
         await server.StartAsync();
 
         server.CancelListenerForTest();
@@ -749,6 +751,14 @@ internal static partial class Program
             .ToHashSet(StringComparer.Ordinal).SetEquals(expectedCuaNames),
             "legacy CUA catalog is complete with shell disabled");
         Console.WriteLine("windows-legacy-CUA-discovery-without-shell: ok");
+        Assert(catalogEvents.Last().StartsWith($"catalog_discovery protocol=legacy listener=host principal=shared_or_local tools={legacyTools.Count} cua=15 bytes=", StringComparison.Ordinal),
+            "legacy catalog diagnostic matches actual response");
+        var priorEvents = catalogEvents.Count;
+        var rejectedList = await SendHttpAsync(port, "POST", "/mcp",
+            new Dictionary<string, string> { ["Content-Type"] = "application/json" },
+            "{\"jsonrpc\":\"2.0\",\"id\":392,\"method\":\"tools/list\",\"params\":{}}");
+        Assert(rejectedList.StartsWith("HTTP/1.1 401", StringComparison.Ordinal) && catalogEvents.Count == priorEvents,
+            "unauthorized request does not emit catalog diagnostics");
 
         var modernHeaders = AuthHeaders(token); modernHeaders["MCP-Protocol-Version"] = FileMcpConstants.ModernProtocolVersion; modernHeaders["Mcp-Method"] = "tools/list";
         var modernBody = new JsonObject
@@ -764,6 +774,8 @@ internal static partial class Program
             .ToHashSet(StringComparer.Ordinal);
         Assert(modernNames.SetEquals(legacyNames) && modernTools.Count == legacyTools.Count,
             "modern tools list matches legacy tool names without order-dependent indices");
+        Assert(catalogEvents.Last().StartsWith($"catalog_discovery protocol=modern listener=host principal=shared_or_local tools={modernTools.Count} cua=15 bytes=", StringComparison.Ordinal),
+            "modern catalog diagnostic matches actual response");
         Assert(modernTools.First(tool => tool!["name"]!.GetValue<string>() == "file_info")!
             ["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "file_info is read-only");
         Assert(!modernTools.First(tool => tool!["name"]!.GetValue<string>() == "move_file")!
