@@ -1266,7 +1266,7 @@ internal sealed class CuaService : IDisposable
 
     internal sealed class Worker : IDisposable
     {
-        private readonly Process _process;
+        private readonly ContainedProcess _process;
         private readonly Stream _input;
         private readonly Stream _output;
         private readonly CancellationTokenSource _stop = new();
@@ -1275,7 +1275,7 @@ internal sealed class CuaService : IDisposable
         private readonly Dictionary<string,JsonObject> _toolSchemas=new(StringComparer.Ordinal);
         internal bool Advertises(string name)=>_toolSchemas.ContainsKey(name);
         internal JsonObject ReadPermissionEvidence(){
-            var evidence=ReadProcessIntegrity(_process);
+            var evidence=ReadProcessIntegrity(_process.Process);
             evidence["driver_schema_negotiated"]=_initialized;
             return evidence;
         }
@@ -1294,7 +1294,7 @@ internal sealed class CuaService : IDisposable
             _manifestDirectory = Path.Combine(Path.GetTempPath(),"ctcmcp-cua-"+Guid.NewGuid().ToString("N"));
             CommandReceiptLedger.EnsurePrivateFolder(_manifestDirectory);
             var manifestPath = Path.Combine(_manifestDirectory,"capability.json");
-            Process? started=null;
+            ContainedProcess? started=null;
             try
             {
                 var manifest = new {
@@ -1320,10 +1320,10 @@ internal sealed class CuaService : IDisposable
                     info.Environment["CTCMCP_CUA_EXTENSION_MANIFEST"]=manifestPath;
                     info.Environment["PLAYWRIGHT_BROWSERS_PATH"]=Path.Combine(Path.GetDirectoryName(runtime.worker)!,"browsers");
                 }
-                _process = started = Process.Start(info) ?? throw Fail("cua_driver_unavailable");
+                _process = started = ContainedProcess.Start(info, contain: !launch);
                 // Attach desktop workers to kill-on-close supervision. One-shot
                 // launch workers must not kill the launched user application.
-                if (!launch) _job=WindowsJob.CreateAndAssign(_process);
+                _job=_process.Job;
             }
             catch
             {
@@ -1346,7 +1346,7 @@ internal sealed class CuaService : IDisposable
             try{
             _stop.Cancel();
             if(_isExtension){try{_input.Close();_process.WaitForExit(2000);}catch{}}
-            try { _job?.Dispose(); } catch { }
+            try { _job?.Terminate(1); } catch { }
             try { if (!_process.HasExited) _process.Kill(entireProcessTree:_job is not null); } catch { }
             try { _process.WaitForExit(2000); } catch { }
             try { _process.Dispose(); } catch { }

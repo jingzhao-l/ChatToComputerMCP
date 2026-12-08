@@ -22,6 +22,13 @@ internal static partial class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--process-argv-fixture")
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(args.Skip(1).ToArray()));
+            Console.Error.WriteLine("fixture-stderr");
+            return Console.In.ReadToEnd().Length == 0 ? 23 : 24;
+        }
         if (args.Length == 2 && args[0] == "--supervisor-fixture") { SupervisorFixture(args[1]); return 0; }
         if (args.Length == 2 && args[0] == "--command-worker") { try { CommandSupervisor.RunWorker(args[1]); return 0; } catch { return 1; } }
         if (args.Length == 1 && args[0] == "--health-policy-check") { CheckTunnelHealthPolicy(); return 0; }
@@ -147,6 +154,32 @@ internal static partial class Program
 
     private static async Task TestProcessRunnerAsync(string root)
     {
+        // Short processes must be in the job before executing, even when
+        // they immediately exit. Verify exact argument/stream round trips
+        // under the user's 12-way parallel capacity.
+        var fixture = Environment.ProcessPath ?? throw new InvalidOperationException("Missing test executable");
+        string[] values = ["", "two words", "a\\b\\", "quote\"inside", "汉字", "literal&|<>^%"];
+        var waves = Enumerable.Range(0, 12).Select(async i =>
+        {
+            var expected = values.Concat([i.ToString()]).ToArray();
+            var result = await ProcessRunner.RunAsync(fixture, ["--process-argv-fixture", .. expected],
+                cwd: root, timeoutSeconds: 15, utf8Output: true);
+            var actual = System.Text.Json.JsonSerializer.Deserialize<string[]>(result.Stdout.Trim());
+            return result.ExitCode == 23 && !result.TimedOut && !result.StdoutTruncated && !result.StderrTruncated &&
+                result.Stderr.Trim() == "fixture-stderr" && actual is not null && actual.SequenceEqual(expected);
+        }).ToArray();
+        Assert((await Task.WhenAll(waves)).All(ok => ok), "12 creation-time job launches preserve argv, stderr, stdin EOF and exit status");
+        for (var i = 0; i < 16; i++)
+        {
+            var fast = await ProcessRunner.RunAsync("cmd.exe", ["/d", "/c", "exit 0"], timeoutSeconds: 5);
+            Assert(fast.ExitCode == 0 && !fast.TimedOut, "short-lived command must not race job assignment");
+        }
+        var refused = false;
+        try { await ProcessRunner.RunAsync(Path.Combine(root, "missing-" + Guid.NewGuid() + ".exe"), []); }
+        catch (FileMcpException) { refused = true; }
+        Assert(refused, "failed creation must fail closed");
+        Console.WriteLine("windows-creation-time-job: 12 parallel argv round trips + 16 fast exits + invalid launch: ok");
+
         var timeout = await ProcessRunner.RunAsync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 10"], timeoutSeconds: 1);
         Assert(timeout.TimedOut, "process timeout");
 

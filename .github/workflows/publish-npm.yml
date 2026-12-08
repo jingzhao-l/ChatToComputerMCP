@@ -67,6 +67,7 @@ jobs:
             'macos/ChatToComputerMCPApp.swift',
             'macos/CommandSupervisor.swift','macos/CommandHistoryStore.swift',
             'windows/src/FileMCP.Core/CommandSupervisor.cs',
+            'windows/src/FileMCP.Core/ContainedProcess.cs',
             'windows/src/FileMCP.Core/TunnelCloudHealth.cs',
             'docs/INDEPENDENT_TASKS.md','docs/PLATFORM_PARITY.md','docs/CUA.md',
             'macos/CUA.swift','windows/src/FileMCP.Core/CuaService.cs','windows/src/FileMCP.Core/CuaGuestHost.cs',
@@ -89,7 +90,7 @@ jobs:
     name: macOS native quality gate
     needs: package
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -108,10 +109,8 @@ jobs:
           npm ci --prefix cua-runtime --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_BROWSERS_PATH="$PWD/cua-runtime/browsers" node cua-runtime/node_modules/playwright/cli.js install --only-shell chromium
           bash tests/test_swift_cua_p4.sh
-      - name: Mac UI, workspaces, commands and MCP/HTTP
+      - name: Mac UI, workspaces and command contracts
         shell: bash
-        env:
-          MCP_HTTP_FUZZ_ITERATIONS: '20'
         run: |
           set -Eeuo pipefail
           python3 tests/check_platform_tool_contracts.py
@@ -123,8 +122,18 @@ jobs:
           bash tests/test_swift_workspace_scope.sh
           bash tests/test_swift_receipt_ledger.sh
           bash tests/test_swift_agent_tools.sh
+      - name: Mac MCP/HTTP and isolated tunnel recovery
+        shell: bash
+        env:
+          MCP_HTTP_FUZZ_ITERATIONS: '20'
+        run: |
+          set -Eeuo pipefail
           bash tests/test_swift_runtime.sh
           python3 tests/test_tunnel_transport_recovery.py
+      - name: Build and validate sealed Mac application
+        shell: bash
+        run: |
+          set -Eeuo pipefail
           bash build_macos_app.sh
           codesign --verify --deep --strict dist/ChatToComputerMCP.app
           test -x dist/ChatToComputerMCP.app/Contents/MacOS/ChatToComputerMCP

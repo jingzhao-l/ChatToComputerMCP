@@ -34,7 +34,8 @@ jobs:
 
   verify-macos:
     runs-on: macos-26
-    timeout-minutes: 15
+    # Full native integration + real CUA/browser + signed installer.
+    timeout-minutes: 35
     env:
       MCP_HTTP_FUZZ_ITERATIONS: "40"
     steps:

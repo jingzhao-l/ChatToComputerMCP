@@ -225,3 +225,41 @@ external providers and OS security boundaries must be verified independently.
   CUA with shell disabled; wrong credentials returned 401 without event;
   compile with warnings-as-errors passed. Evidence SHA-256 677229f07d3a30ac6fc7698ac2ba26c295d1ef78e0d854432f86a2aa3ea4fbcf.
   npm 22/22; no Windows physical test or live cloud import acceptance.
+
+### Maintenance checkpoint — 2026-12-08 (live CUA restored / creation-time Windows jobs)
+
+- Actual connected Chat session now discovers all 15 CUA tools (previously
+  zero). Real `cua_capabilities`, `cua_list_apps`, and an authorized
+  `cua_list_windows` succeeded; native background mode, Accessibility and
+  Screen Recording reported available, Guest off. Shared connection is not
+  verified conversation identity. No desktop actions, lease acquisition,
+  new grants or policy changes. Other chats and actual UI effects remain
+  independently unverified; the cause of the earlier import failure is not
+  established. Preserve catalog telemetry for future diagnosis.
+- v0.7.5 immutable tag points to 7dd32910e61d182d267f8b482aae06b736fc6b77.
+  Release run 47840240963: four jobs successful, macOS ARM64 job cancelled
+  after about 15 minutes, npm and GitHub release skipped. Registry version
+  inventory still ends at 0.7.3; live App/CLI selected and running 0.7.3.
+  Do not move either unpublished tag. Prepare 0.7.6 including the genuine
+  Windows repair; no release until all native gates and registry checks pass.
+- PR #34 previous exact head 1e703e01bcf250e72f237d8d54aa57649f8125ad:
+  Windows x64 runtime failed assigning a ripgrep child to its Job Object
+  (Access is denied, run 47841475430 job 146705980397). ARM64 Windows and
+  Intel Mac passed; primary Mac Verify was cancelled at its 15-minute
+  orchestration limit, with no downloadable cancelled-job log. The start-
+  then-assign order permits a short-lived child to exit before attachment;
+  the exact Windows denial cause is not independently proven. Replace this
+  race-prone order for supervised Windows processes with creation-time job
+  and explicit stdio-handle lists, exact job membership check and suspended
+  startup; failed launch terminates/cleans up, no breakaway or fail-open.
+  Existing app launch and independent command supervisor remain deliberately
+  uncontained when required by their existing lifecycle, and in-process
+  launches share the short handle-creation gate. Add native quick-exit and
+  concurrent argument/output tests; Windows native execution is mandatory.
+  Mac Verify job budget raised to 35 minutes; release Mac steps separated
+  for diagnostics, with existing test assertions and gates retained.
+- Resume this same PR on the exact new head. Native Windows P/Invoke and
+  four-architecture CI remain gates; cross-compilation is not runtime
+  proof. Issue #17 remains open (live poll age 1.6 s sampled, historical
+  outage root cause unconfirmed). Retain running v0.7.3; no restart or
+  policy change while other sessions may be active.

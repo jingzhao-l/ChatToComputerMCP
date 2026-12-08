@@ -1,3 +1,4 @@
+using FileMCP.Core;
 using System;
 using System.IO;
 using System.Linq;
@@ -157,7 +158,7 @@ internal static class DesktopUpdates
         var start = new ProcessStartInfo { FileName = powershell, UseShellExecute = false, CreateNoWindow = true };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command })
             start.ArgumentList.Add(argument);
-        using var helper = Process.Start(start) ?? throw new IOException("Could not schedule update activation");
+        using var helper = ProcessLaunchGate.Start(start);
     }
 
     internal static async Task InstallAsync(string version)
@@ -184,7 +185,7 @@ internal static class DesktopUpdates
                 RedirectStandardError = false,
             }
         };
-        if (!child.Start())
+        if (!ProcessLaunchGate.Start(child))
             throw new IOException("Could not launch npm; install Node.js and npm first");
         await child.WaitForExitAsync();
         if (child.ExitCode != 0 || !Installed(version))

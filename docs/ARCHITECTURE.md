@@ -69,7 +69,7 @@ ID cannot substitute for a principal. See [verified access](VERIFIED_CLIENT_ACCE
 | CPU targets | Apple Silicon, Intel | x64, ARM64 |
 | Credential store | Keychain | Credential Manager / private OAuth state |
 | User login supervision | launchd LaunchAgent | HKCU Run + user supervisor |
-| Native process containment | process groups | Job Objects |
+| Native process containment | process groups | Creation-time kill-on-close Job Objects for supervised processes |
 | Gateway interface | Shared base JSON Schema contract | Shared base JSON Schema contract |
 
 Both GUIs have seven areas. The base tool interface is governed by the

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.7.6] — 2026-12-08
+
+- On Windows, place supervised subprocesses into a dedicated kill-on-close Job Object at creation time; verify membership while suspended before resuming. This removes the start/attach race for short-lived searches and prevents uncontained startup of supervised command and stdio workers. Limit inherited handles to the child's own stdio pipes; preserve the separate one-shot app launch behavior.
+- Add Windows regression coverage for 12 concurrent exact argv/stdout/stderr/exit-status round trips, 16 fast command exits and a refused invalid launch; retain existing descendant cleanup and CUA regressions.
+- Record authenticated MCP catalog discovery counts and response size on both platforms without recording credentials or tool arguments. Clarify the distinction between server discovery, cloud import and local CUA authorization.
+- Give the full macOS Verify job a realistic runner budget and separate native release steps for useful failure evidence; individual test assertions are unchanged.
+- Supersedes the unpublished v0.7.5 tag (ARM64 release job was cancelled before any npm upload); the old tags are not moved.
+
 ## [0.7.5] — 2026-12-06
 
 - Isolate blocking macOS subprocess readers and managed waiters from the shared dispatch pool; use monotonic deadlines for command timeout and process-group termination. Preserve reader-owned handles and terminal-output ordering.

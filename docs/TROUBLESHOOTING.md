@@ -181,3 +181,16 @@ Check the current provider, poll freshness and redacted Activity diagnostics. A 
 ## Optional CUA
 
 Check the locally installed package version and `chat-to-computer-mcp cua status`. The driver and browser runtime are separate installs; native OS permissions and app/origin grants are separate from workspace approval. Do not use foreground or Guest as an automatic fallback. See [CUA](CUA.md) for exact grant syntax, observation/receipt recovery and Guest opt-in.
+
+
+## Windows short commands fail with Job Object assignment errors
+
+Older versions started a process before attaching it to a Job Object. A
+short-lived tool could finish before attachment; an incompatible parent job
+can also deny assignment. In v0.7.6 supervised processes are created inside
+a dedicated kill-on-close job, with exact membership verified before resume.
+A creation or membership error fails closed; there is no uncontained or
+breakaway retry. The separately approved one-shot CUA application launcher
+retains its intentionally different lifecycle. Do not disable job cleanup
+or elevate the gateway to work around an error. Report the Windows version,
+redacted error and whether the gateway itself is running inside a restricted job.
