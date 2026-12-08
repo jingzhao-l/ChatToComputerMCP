@@ -121,7 +121,7 @@ jobs:
           bash tests/test_swift_ui.sh
           bash tests/test_swift_workspace_scope.sh
           bash tests/test_swift_receipt_ledger.sh
-          bash tests/test_swift_agent_tools.sh
+          FILEMCP_MAX_CONCURRENT_COMMANDS=12 bash tests/test_swift_agent_tools.sh
       - name: Mac MCP/HTTP and isolated tunnel recovery
         shell: bash
         env:
@@ -162,7 +162,7 @@ jobs:
           test -x "$CTCMCP_REAL_CUA_DRIVER"
           export CTCMCP_REAL_CUA_DRIVER
           bash tests/test_swift_cua.sh
-          bash tests/test_swift_agent_tools.sh
+          FILEMCP_MAX_CONCURRENT_COMMANDS=12 bash tests/test_swift_agent_tools.sh
           MCP_HTTP_FUZZ_ITERATIONS=20 bash tests/test_swift_runtime.sh
           bash build_macos_app.sh
           codesign --verify --deep --strict dist/ChatToComputerMCP.app

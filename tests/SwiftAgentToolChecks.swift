@@ -298,12 +298,27 @@ func runAgentToolChecks(rootPath: String) throws {
     print("PASS: real synchronous command live output, local-only task ID and targeted cancellation")
 
 
-    let cancel = try call(full, "start_command", ["request_id": "cancel", "command": "sleep 30 & echo $! > child.pid; wait"])
+    // Publish a closed PID file atomically, then prove the fixture is alive.
+    // Fixed sleeps and mere existence of a partially-written file are not
+    // evidence that a process was launched before cancellation.
+    func awaitFixturePID(_ name: String, deadline: TimeInterval = 5) throws -> Int32 {
+        let url = root.appendingPathComponent(name)
+        let start = ProcessInfo.processInfo.systemUptime
+        while !FileManager.default.fileExists(atPath: url.path) &&
+                ProcessInfo.processInfo.systemUptime - start < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let value = try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = Int32(value), pid > 0, kill(pid, 0) == 0 else {
+            fatalError("Fixture did not publish a live PID: " + name)
+        }
+        return pid
+    }
+    let cancel = try call(full, "start_command", ["request_id": "cancel", "command": "sleep 30 & echo $! > child.pid.tmp; mv child.pid.tmp child.pid && wait"])
     let cancelID = cancel["session_id"] as! String
-    Thread.sleep(forTimeInterval: 0.2)
+    let pid = try awaitFixturePID("child.pid")
     _ = try call(full, "cancel_command", ["session_id": cancelID])
     check(try poll(cancelID)["state"] as? String == "cancelled")
-    let pid = Int32(try String(contentsOf: root.appendingPathComponent("child.pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
     check(kill(pid, 0) == -1 && errno == ESRCH)
     let timeout = try call(full, "start_command", ["request_id": "timeout", "command": "sleep 30", "timeout_seconds": 1])
     check(try poll(timeout["session_id"] as! String)["state"] as? String == "timed_out")
@@ -328,11 +343,10 @@ func runAgentToolChecks(rootPath: String) throws {
         _ = try poll(result["session_id"] as! String)
     }
     rejects("evicted retry key") { _ = try call(full, "start_command", args) }
-    let shutdown = try call(full, "start_command", ["request_id": "shutdown", "command": "sleep 30 & echo $! > shutdown.pid; wait"])
-    Thread.sleep(forTimeInterval: 0.2)
+    let shutdown = try call(full, "start_command", ["request_id": "shutdown", "command": "sleep 30 & echo $! > shutdown.pid.tmp; mv shutdown.pid.tmp shutdown.pid && wait"])
+    let stoppedPID = try awaitFixturePID("shutdown.pid")
     full.stopCommandSessions()
     _ = try poll(shutdown["session_id"] as! String)
-    let stoppedPID = Int32(try String(contentsOf: root.appendingPathComponent("shutdown.pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
     check(kill(stoppedPID, 0) == -1 && errno == ESRCH)
     rejects("start after shutdown") { _ = try call(full, "start_command", ["request_id": "late", "command": "true"]) }
     let synchronous = LocalTools(resolver: resolver, gitUserName: "Test", gitUserEmail: "test@example.invalid", enableCommands: true)
@@ -340,17 +354,13 @@ func runAgentToolChecks(rootPath: String) throws {
     DispatchQueue.global().async {
         defer { synchronousDone.signal() }
         do {
-            _ = try synchronous.call(name: "run_command", arguments: ["command": "sleep 30 & echo $! > sync-shutdown.pid; wait", "timeout_seconds": 60])
+            _ = try synchronous.call(name: "run_command", arguments: ["command": "sleep 30 & echo $! > sync-shutdown.pid.tmp; mv sync-shutdown.pid.tmp sync-shutdown.pid && wait", "timeout_seconds": 60])
             preconditionFailure("stopped synchronous command must not report success")
         } catch { }
     }
-    let synchronousPID = root.appendingPathComponent("sync-shutdown.pid")
-    let synchronousDeadline = Date().addingTimeInterval(3)
-    while !FileManager.default.fileExists(atPath: synchronousPID.path) && Date() < synchronousDeadline { Thread.sleep(forTimeInterval: 0.02) }
-    check(FileManager.default.fileExists(atPath: synchronousPID.path))
+    let childPID = try awaitFixturePID("sync-shutdown.pid", deadline: 3)
     synchronous.stopCommandSessions()
     check(synchronousDone.wait(timeout: .now() + 3) == .success)
-    let childPID = Int32(try String(contentsOf: synchronousPID, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
     check(kill(childPID, 0) == -1 && errno == ESRCH)
     // Exercise the actual tool dispatcher, not only the receipt storage helper.
     let receiptLocation = root.appendingPathComponent("owner-receipts/receipts.json")

@@ -7,10 +7,25 @@ namespace FileMCP.Core.Tests;
 
 internal static partial class Program
 {
-    private static bool IsProcessRunning(int pid)
+    // The fixture publishes a complete PID via same-directory rename, not
+    // File.Exists on a file that PowerShell is still writing. A live process
+    // handle establishes the identity before cancellation and excludes PID reuse.
+    private static async Task<Process> AwaitFixtureProcessAsync(string path)
     {
-        try { using var process = Process.GetProcessById(pid); return !process.HasExited; }
-        catch (ArgumentException) { return false; }
+        var watch = Stopwatch.StartNew();
+        while (!File.Exists(path) && watch.Elapsed < TimeSpan.FromSeconds(5))
+            await Task.Delay(30);
+        Assert(File.Exists(path), "fixture published complete PID: " + Path.GetFileName(path));
+        var valid = int.TryParse(File.ReadAllText(path).Trim(), out var pid);
+        Assert(valid && pid > 0, "fixture published a valid PID");
+        var process = Process.GetProcessById(pid);
+        try
+        {
+            _ = process.Handle;
+            Assert(!process.HasExited, "fixture process is alive before cancellation");
+            return process;
+        }
+        catch { process.Dispose(); throw; }
     }
 
     private static async Task TestAgentToolsAsync(string testRoot)
@@ -18,8 +33,9 @@ internal static partial class Program
         var root = Path.Combine(testRoot, "agent-tools");
         Directory.CreateDirectory(Path.Combine(root, "nested"));
         var safe = new LocalTools(root, "Test", "test@example.invalid", false);
+        const int capacity = 12;
         var full = new LocalTools(root, "Test", "test@example.invalid", true,
-            enableGitPush: true, enableCodexHistory: true);
+            sharedBudget: new WorkspaceCommandBudget(capacity), enableGitPush: true, enableCodexHistory: true);
         async Task<JsonObject> Call(LocalTools tools, string name, JsonObject? args = null) => (await tools.CallAsync(name, args ?? new JsonObject())).StructuredContent;
         async Task<JsonObject> Poll(string id, int cursor = 0)
         {
@@ -143,7 +159,7 @@ internal static partial class Program
             await Call(full, "cancel_command", Obj(("session_id", busyID)));
             Assert((await Poll(busyID))["state"]!.GetValue<string>() == "cancelled", "path-lock fixture cancelled");
             var runningSlots = new List<string>();
-            for (var n = 0; n < 8; n++)
+            for (var n = 0; n < capacity; n++)
             {
                 Directory.CreateDirectory(Path.Combine(root, "sessions", $"slot{n}"));
                 if (n == 1)
@@ -160,17 +176,20 @@ internal static partial class Program
                 runningSlots.Add(slot["session_id"]!.GetValue<string>());
             }
             var utilization = await Call(full, "command_capacity_status");
-            Assert(utilization["active_total"]!.GetValue<int>() == 8 &&
-                utilization["available_slots"]!.GetValue<int>() == 0, "8 independent sessions share configured capacity");
-            Directory.CreateDirectory(Path.Combine(root, "sessions", "slot8"));
+            Assert(utilization["max_concurrent_commands"]!.GetValue<int>() == capacity &&
+                utilization["active_total"]!.GetValue<int>() == capacity &&
+                utilization["available_slots"]!.GetValue<int>() == 0, "12 independent sessions share configured capacity");
+            Directory.CreateDirectory(Path.Combine(root, "sessions", $"slot{capacity}"));
             await AssertThrowsAsync(() => Call(full, "start_command", Obj(
                 ("request_id", "parallel-over-cap"), ("command", "Start-Sleep -Seconds 30"),
-                ("cwd", "sessions/slot8"))), "limit", "ninth session refused");
+                ("cwd", $"sessions/slot{capacity}"))), "limit", "thirteenth session refused");
             await Call(full, "cancel_command", Obj(("session_id", runningSlots[0])));
             Assert((await Poll(runningSlots[0]))["state"]!.GetValue<string>() == "cancelled", "first parallel session cancelled independently");
+            Assert((await Call(full, "read_command_output", Obj(("session_id", runningSlots[1]))))["state"]!.GetValue<string>() == "running",
+                "cancelling one command leaves its sibling running");
             var replacement = await Call(full, "start_command", Obj(
                 ("request_id", "parallel-replacement"), ("command", "Start-Sleep -Seconds 30"),
-                ("cwd", "sessions/slot8")));
+                ("cwd", $"sessions/slot{capacity}")));
             Assert(replacement["state"]!.GetValue<string>() == "running", "released slot is reusable");
             for (var n = 1; n < runningSlots.Count; n++)
                 await Call(full, "cancel_command", Obj(("session_id", runningSlots[n])));
@@ -180,6 +199,7 @@ internal static partial class Program
             Assert((await Poll(replacement["session_id"]!.GetValue<string>()))["state"]!.GetValue<string>() == "cancelled", "replacement cancelled");
             utilization = await Call(full, "command_capacity_status");
             Assert(utilization["active_total"]!.GetValue<int>() == 0, "all independent sessions released");
+            Console.WriteLine("windows-command-capacity: 12 isolated sessions, independent cancellation and slot reuse: ok");
             var shortTask = full.CallAsync("run_command", Obj(("command", "[Console]::Write('desktop-sync-live'); Start-Sleep -Seconds 20"),
                 ("timeout_seconds", 25)), verifiedOwnerID: "desktop-sync-client");
             watch.Restart();
@@ -199,14 +219,12 @@ internal static partial class Program
             try { await shortTask; throw new Exception("Cancelled short command reported success"); }
             catch (OperationCanceledException) {}
             Assert(full.DesktopCommandOutput(shortID)["state"]!.GetValue<string>() == "cancelled", "short command targeted cancellation");
-            var cancel = await Call(full, "start_command", Obj(("request_id", "cancel"), ("command", "$child = Start-Process ping.exe -ArgumentList '-t 127.0.0.1' -PassThru -WindowStyle Hidden; $child.Id | Set-Content child.pid; Start-Sleep -Seconds 30")));
+            var cancel = await Call(full, "start_command", Obj(("request_id", "cancel"), ("command", "$child = Start-Process ping.exe -ArgumentList '-t 127.0.0.1' -PassThru -WindowStyle Hidden; $child.Id | Set-Content -LiteralPath child.pid.tmp -ErrorAction Stop; Move-Item -LiteralPath child.pid.tmp -Destination child.pid -ErrorAction Stop; Start-Sleep -Seconds 30")));
             var cancelId = cancel["session_id"]!.GetValue<string>();
-            watch.Restart();
-            while (!File.Exists(Path.Combine(root, "child.pid")) && watch.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(30);
-            var pid = int.Parse(File.ReadAllText(Path.Combine(root, "child.pid")).Trim());
+            using var cancelChild = await AwaitFixtureProcessAsync(Path.Combine(root, "child.pid"));
             await Call(full, "cancel_command", Obj(("session_id", cancelId)));
             Assert((await Poll(cancelId))["state"]!.GetValue<string>() == "cancelled", "cancel reaches terminal state");
-            Assert(!IsProcessRunning(pid), "cancel kills descendants");
+            Assert(cancelChild.HasExited, "cancel kills the exact live descendant");
             var timeout = await Call(full, "start_command", Obj(("request_id", "timeout"), ("command", "Start-Sleep -Seconds 30"), ("timeout_seconds", 1)));
             Assert((await Poll(timeout["session_id"]!.GetValue<string>()))["state"]!.GetValue<string>() == "timed_out", "timeout state");
             var flood = await Call(full, "start_command", Obj(("request_id", "flood"), ("command", "[Console]::Write(('x' * 1000000))")));
@@ -230,12 +248,10 @@ internal static partial class Program
                 await Poll(result["session_id"]!.GetValue<string>());
             }
             await AssertThrowsAsync(() => Call(full, "start_command", args), "expired", "evicted retry cannot rerun");
-            var stop = await Call(full, "start_command", Obj(("request_id", "shutdown"), ("command", "$PID | Set-Content shutdown.pid; Start-Sleep -Seconds 30")));
-            watch.Restart();
-            while (!File.Exists(Path.Combine(root, "shutdown.pid")) && watch.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(30);
-            var stopPid = int.Parse(File.ReadAllText(Path.Combine(root, "shutdown.pid")).Trim());
+            var stop = await Call(full, "start_command", Obj(("request_id", "shutdown"), ("command", "$PID | Set-Content -LiteralPath shutdown.pid.tmp -ErrorAction Stop; Move-Item -LiteralPath shutdown.pid.tmp -Destination shutdown.pid -ErrorAction Stop; Start-Sleep -Seconds 30")));
+            using var shutdownChild = await AwaitFixtureProcessAsync(Path.Combine(root, "shutdown.pid"));
             full.StopCommandSessions();
-            Assert(!IsProcessRunning(stopPid), "runtime shutdown kills process");
+            Assert(shutdownChild.HasExited, "runtime shutdown kills the exact live process");
             await AssertThrowsAsync(() => Call(full, "start_command", Obj(("request_id", "late"), ("command", "exit 0"))), "stopped", "no jobs after shutdown");
         }
         finally { full.StopCommandSessions(); }

@@ -263,3 +263,22 @@ external providers and OS security boundaries must be verified independently.
   proof. Issue #17 remains open (live poll age 1.6 s sampled, historical
   outage root cause unconfirmed). Retain running v0.7.3; no restart or
   policy change while other sessions may be active.
+
+### Maintenance checkpoint — 2026-12-08 (native CI follow-up)
+
+- PR #34 head 8d77d93932734a6a537579fd330ca7a59f03eb57, Verify run
+  48029483792: secret scan, both Macs and Windows x64 green. Both Windows
+  architectures passed new creation-time job tests (12 parallel argv
+  round trips, 16 fast exits, invalid launch); ARM64 later failed because
+  the cancellation fixture observed child.pid before its writer closed
+  the file (AgentToolChecks.cs:206, sharing violation). This is evidence
+  of a fixture readiness race, not evidence of a failed descendant kill.
+- Publish complete PID markers by same-directory rename and check a live
+  process before cancellation or shutdown; on Windows retain a stable
+  process handle and assert that exact process exited. Apply equivalent
+  synchronization to the Mac cancel/shutdown fixtures. Exercise actual
+  12-command capacity in both native gates, including independent
+  cancellation and slot reuse on Windows. No production capacity changes,
+  no skipped assertions, no retry of a failed kill.
+- Continue PR #34 at the new exact head; retain version 0.7.6 candidate.
+  No additional tag until the full native matrix succeeds.
