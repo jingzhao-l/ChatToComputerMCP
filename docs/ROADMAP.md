@@ -201,3 +201,84 @@ external providers and OS security boundaries must be verified independently.
   No published version or live service restart until the relevant gates
   pass. Issue #17 stays open; real desktop CUA and physical Windows remain
   separately unverified. Retain v0.7.3 for safe rollback.
+
+
+### Maintenance checkpoint — 2026-12-07 (v0.7.5 release and catalog diagnostics)
+
+- PR #33 exact head 54f017ac2aca6beb92d20bd28db93037643c7d07 passed
+  five Verify jobs (47664278523) and was merged as
+  7dd32910e61d182d267f8b482aae06b736fc6b77, with identical source tree.
+  New immutable v0.7.5 tag points there; protected publication run 47840240963
+  started. At check time npm/GitHub and live Mac app/CLI remain v0.7.3.
+  Verify registry, release and safe upgrade before claiming publication or
+  activation. Never reuse the failed v0.7.4 tag.
+- Actual current Chat connector still exposes zero CUA tools. Add equivalent
+  authenticated tools/list diagnostic on both platforms to distinguish local
+  response generation from cloud delivery/import. Record only counts, byte
+  size and fixed classifications; reject unauthenticated requests without
+  an event. Keep all schemas, grants, Guest opt-in and auth boundaries intact.
+  Native Windows execution and full native CI remain required; do not equate
+  this diagnostic with cloud CUA or real desktop acceptance. Continue
+  fix/catalog-discovery-telemetry-20261207; do not interrupt production.
+
+  Isolated final Swift HTTP run: legacy/modern each 42 tools including 15
+  CUA with shell disabled; wrong credentials returned 401 without event;
+  compile with warnings-as-errors passed. Evidence SHA-256 677229f07d3a30ac6fc7698ac2ba26c295d1ef78e0d854432f86a2aa3ea4fbcf.
+  npm 22/22; no Windows physical test or live cloud import acceptance.
+
+### Maintenance checkpoint — 2026-12-08 (live CUA restored / creation-time Windows jobs)
+
+- Actual connected Chat session now discovers all 15 CUA tools (previously
+  zero). Real `cua_capabilities`, `cua_list_apps`, and an authorized
+  `cua_list_windows` succeeded; native background mode, Accessibility and
+  Screen Recording reported available, Guest off. Shared connection is not
+  verified conversation identity. No desktop actions, lease acquisition,
+  new grants or policy changes. Other chats and actual UI effects remain
+  independently unverified; the cause of the earlier import failure is not
+  established. Preserve catalog telemetry for future diagnosis.
+- v0.7.5 immutable tag points to 7dd32910e61d182d267f8b482aae06b736fc6b77.
+  Release run 47840240963: four jobs successful, macOS ARM64 job cancelled
+  after about 15 minutes, npm and GitHub release skipped. Registry version
+  inventory still ends at 0.7.3; live App/CLI selected and running 0.7.3.
+  Do not move either unpublished tag. Prepare 0.7.6 including the genuine
+  Windows repair; no release until all native gates and registry checks pass.
+- PR #34 previous exact head 1e703e01bcf250e72f237d8d54aa57649f8125ad:
+  Windows x64 runtime failed assigning a ripgrep child to its Job Object
+  (Access is denied, run 47841475430 job 146705980397). ARM64 Windows and
+  Intel Mac passed; primary Mac Verify was cancelled at its 15-minute
+  orchestration limit, with no downloadable cancelled-job log. The start-
+  then-assign order permits a short-lived child to exit before attachment;
+  the exact Windows denial cause is not independently proven. Replace this
+  race-prone order for supervised Windows processes with creation-time job
+  and explicit stdio-handle lists, exact job membership check and suspended
+  startup; failed launch terminates/cleans up, no breakaway or fail-open.
+  Existing app launch and independent command supervisor remain deliberately
+  uncontained when required by their existing lifecycle, and in-process
+  launches share the short handle-creation gate. Add native quick-exit and
+  concurrent argument/output tests; Windows native execution is mandatory.
+  Mac Verify job budget raised to 35 minutes; release Mac steps separated
+  for diagnostics, with existing test assertions and gates retained.
+- Resume this same PR on the exact new head. Native Windows P/Invoke and
+  four-architecture CI remain gates; cross-compilation is not runtime
+  proof. Issue #17 remains open (live poll age 1.6 s sampled, historical
+  outage root cause unconfirmed). Retain running v0.7.3; no restart or
+  policy change while other sessions may be active.
+
+### Maintenance checkpoint — 2026-12-08 (native CI follow-up)
+
+- PR #34 head 8d77d93932734a6a537579fd330ca7a59f03eb57, Verify run
+  48029483792: secret scan, both Macs and Windows x64 green. Both Windows
+  architectures passed new creation-time job tests (12 parallel argv
+  round trips, 16 fast exits, invalid launch); ARM64 later failed because
+  the cancellation fixture observed child.pid before its writer closed
+  the file (AgentToolChecks.cs:206, sharing violation). This is evidence
+  of a fixture readiness race, not evidence of a failed descendant kill.
+- Publish complete PID markers by same-directory rename and check a live
+  process before cancellation or shutdown; on Windows retain a stable
+  process handle and assert that exact process exited. Apply equivalent
+  synchronization to the Mac cancel/shutdown fixtures. Exercise actual
+  12-command capacity in both native gates, including independent
+  cancellation and slot reuse on Windows. No production capacity changes,
+  no skipped assertions, no retry of a failed kill.
+- Continue PR #34 at the new exact head; retain version 0.7.6 candidate.
+  No additional tag until the full native matrix succeeds.

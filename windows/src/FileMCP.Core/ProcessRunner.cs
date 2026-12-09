@@ -118,7 +118,7 @@ public static class ProcessRunner
         cancellationToken.ThrowIfCancellationRequested();
         ValidateProcessStrings(executable, arguments, cwd, environment);
         using var process = StartProcess(executable, arguments, cwd, environment, utf8Output);
-        using var job = AssignJobOrStop(process);
+        var job = process.Job;
         var stdout = new BoundedTextBuffer(outputLimitBytes);
         var stderr = new BoundedTextBuffer(outputLimitBytes);
         using var readerStop = new CancellationTokenSource();
@@ -140,18 +140,18 @@ public static class ProcessRunner
             {
                 timedOut = true;
                 job?.Terminate(1);
-                KillProcessTree(process);
+                KillProcessTree(process.Process);
             }
             catch (OperationCanceledException)
             {
                 job?.Terminate(1);
-                KillProcessTree(process);
+                KillProcessTree(process.Process);
             }
 
             if (!process.HasExited)
             {
                 job?.Terminate(1);
-                KillProcessTree(process);
+                KillProcessTree(process.Process);
             }
             if (!process.HasExited)
             {
@@ -190,22 +190,12 @@ public static class ProcessRunner
         var process = StartProcess(executable, arguments, cwd, environment, utf8Output: false);
         try
         {
-            return new ManagedProcess(process, AssignJobOrStop(process), onOutput, onExit, sensitiveValues ?? []);
+            return new ManagedProcess(process, process.Job, onOutput, onExit, sensitiveValues ?? []);
         }
         catch
         {
-            KillProcessTree(process);
+            KillProcessTree(process.Process);
             process.Dispose();
-            throw;
-        }
-    }
-
-    private static WindowsJob? AssignJobOrStop(Process process)
-    {
-        try { return WindowsJob.CreateAndAssign(process); }
-        catch
-        {
-            KillProcessTree(process);
             throw;
         }
     }
@@ -227,7 +217,7 @@ public static class ProcessRunner
         }
     }
 
-    private static Process StartProcess(
+    private static ContainedProcess StartProcess(
         string executable,
         IReadOnlyList<string> arguments,
         string? cwd,
@@ -262,25 +252,15 @@ public static class ProcessRunner
             }
         }
 
-        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        var process = ContainedProcess.Start(startInfo);
         try
         {
-            if (!process.Start())
-            {
-                throw new FileMcpException($"Could not launch {executable}.");
-            }
             process.StandardInput.Close();
             return process;
         }
-        catch (Win32Exception ex)
-        {
-            KillProcessTree(process);
-            process.Dispose();
-            throw new FileMcpException($"Could not launch {executable}: {ex.Message}");
-        }
         catch
         {
-            KillProcessTree(process);
+            KillProcessTree(process.Process);
             process.Dispose();
             throw;
         }
@@ -362,7 +342,7 @@ public static class ProcessRunner
 
 public sealed class ManagedProcess : IDisposable
 {
-    private readonly Process _process;
+    private readonly ContainedProcess _process;
     private readonly WindowsJob? _job;
     private readonly Action<string> _onOutput;
     private readonly Action<int> _onExit;
@@ -373,7 +353,7 @@ public sealed class ManagedProcess : IDisposable
     private int _exitReported, _disposed;
     private readonly IReadOnlyList<string> _sensitiveValues;
 
-    internal ManagedProcess(Process process, WindowsJob? job, Action<string> onOutput, Action<int> onExit,
+    internal ManagedProcess(ContainedProcess process, WindowsJob? job, Action<string> onOutput, Action<int> onExit,
         IReadOnlyList<string> sensitiveValues)
     {
         _process = process;
@@ -399,7 +379,7 @@ public sealed class ManagedProcess : IDisposable
     public async Task StopAsync()
     {
         _job?.Terminate(1);
-        ProcessRunner.KillProcessTree(_process);
+        ProcessRunner.KillProcessTree(_process.Process);
         try
         {
             if (!_process.HasExited)
@@ -415,7 +395,7 @@ public sealed class ManagedProcess : IDisposable
     public void StopSynchronously()
     {
         _job?.Terminate(1);
-        ProcessRunner.KillProcessTree(_process);
+        ProcessRunner.KillProcessTree(_process.Process);
         try
         {
             if (!_process.HasExited)
@@ -499,7 +479,6 @@ public sealed class ManagedProcess : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _disposeCts.Cancel();
         StopSynchronously();
-        _job?.Dispose();
         _process.Dispose();
         _disposeCts.Dispose();
     }
@@ -511,12 +490,10 @@ internal sealed class WindowsJob : IDisposable
 
     private WindowsJob(SafeFileHandle handle) => _handle = handle;
 
-    public static WindowsJob? CreateAndAssign(Process process)
+    internal IntPtr Handle => _handle.DangerousGetHandle();
+
+    internal static WindowsJob Create()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
         var handle = NativeMethods.CreateJobObjectW(IntPtr.Zero, null);
         if (handle.IsInvalid)
         {
@@ -553,14 +530,14 @@ internal sealed class WindowsJob : IDisposable
             Marshal.FreeHGlobal(pointer);
         }
 
-        if (!NativeMethods.AssignProcessToJobObject(handle, process.Handle))
-        {
-            var error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            ProcessRunner.KillProcessTree(process);
-            throw new FileMcpException($"Could not assign the process to a Windows Job Object: {new Win32Exception(error).Message}");
-        }
         return new WindowsJob(handle);
+    }
+
+    internal bool Contains(IntPtr process)
+    {
+        if (!NativeMethods.IsProcessInJob(process, _handle, out var contained))
+            throw new FileMcpException($"Could not verify Windows Job Object membership: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+        return contained;
     }
 
     public void Terminate(uint exitCode)
@@ -629,10 +606,10 @@ internal sealed class WindowsJob : IDisposable
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+        internal static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+        internal static extern bool IsProcessInJob(IntPtr process, SafeFileHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
     }
 }

@@ -1,3 +1,4 @@
+using FileMCP.Core;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -219,7 +220,7 @@ internal static class WindowsStartup
                 var started = DateTimeOffset.UtcNow;
                 try
                 {
-                    if (!process.Start()) return;
+                    if (!ProcessLaunchGate.Start(process)) return;
                     await process.WaitForExitAsync();
                     var exit = process.ExitCode;
                     if (!policy.AlwaysOn && exit == 0) return;

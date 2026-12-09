@@ -78,7 +78,7 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
         start.ArgumentList.Add("--command-worker"); start.ArgumentList.Add(directory);
         start.StandardInputEncoding = new UTF8Encoding(false);
-        using var process = Process.Start(start) ?? throw new FileMcpException("Worker could not start");
+        using var process = ProcessLaunchGate.Start(start);
         try
         {
             process.StandardInput.Write(command); process.StandardInput.Close();

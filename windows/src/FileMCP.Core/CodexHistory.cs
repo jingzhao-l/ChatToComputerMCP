@@ -561,7 +561,7 @@ internal static class CodexHistoryImporter
 
 internal sealed class CodexAppServerClient : IAsyncDisposable
 {
-    private readonly Process _process;
+    private readonly ContainedProcess _process;
     private readonly WindowsJob? _job;
     private readonly StreamWriter _stdin;
     private readonly StreamReader _stdout;
@@ -574,26 +574,8 @@ internal sealed class CodexAppServerClient : IAsyncDisposable
     internal CodexAppServerClient(string executable)
     {
         var startInfo = CreateStartInfo(executable);
-        _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-        try
-        {
-            if (!_process.Start()) throw new FileMcpException($"Could not start Codex app-server: {executable}");
-        }
-        catch (Win32Exception ex)
-        {
-            _process.Dispose();
-            throw new FileMcpException($"Could not start Codex app-server: {ex.Message}");
-        }
-        try
-        {
-            _job = WindowsJob.CreateAndAssign(_process);
-        }
-        catch
-        {
-            try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); } catch { }
-            _process.Dispose();
-            throw;
-        }
+        _process = ContainedProcess.Start(startInfo);
+        _job = _process.Job;
         _stdin = _process.StandardInput;
         _stdin.NewLine = "\n";
         _stdin.AutoFlush = true;
@@ -703,8 +685,12 @@ internal sealed class CodexAppServerClient : IAsyncDisposable
             try { await _process.WaitForExitAsync().ConfigureAwait(false); } catch { }
         }
         catch (InvalidOperationException) { }
-        try { await _stderrTask.ConfigureAwait(false); } catch { }
-        _job?.Dispose();
+        // A child may still hold stderr after its parent exits. End the
+        // contained process tree before waiting for the reader, and bound
+        // the wait even if a pipe cannot reach EOF.
+        _job?.Terminate(1);
+        using var drainStop = new CancellationTokenSource();
+        try { await ProcessRunner.FinishReadersAsync(_stderrTask, drainStop, TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         _process.Dispose();
     }
 

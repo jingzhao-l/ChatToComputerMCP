@@ -7,9 +7,10 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>FileMCP.Core</AssemblyName>
     <RootNamespace>FileMCP.Core</RootNamespace>
-    <Version>0.7.5</Version>
+    <Version>0.7.6</Version>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FileMCP.Core.Tests" />
+    <InternalsVisibleTo Include="ChatToComputerMCP" />
   </ItemGroup>
 </Project>

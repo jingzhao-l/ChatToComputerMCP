@@ -22,6 +22,13 @@ internal static partial class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--process-argv-fixture")
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(args.Skip(1).ToArray()));
+            Console.Error.WriteLine("fixture-stderr");
+            return Console.In.ReadToEnd().Length == 0 ? 23 : 24;
+        }
         if (args.Length == 2 && args[0] == "--supervisor-fixture") { SupervisorFixture(args[1]); return 0; }
         if (args.Length == 2 && args[0] == "--command-worker") { try { CommandSupervisor.RunWorker(args[1]); return 0; } catch { return 1; } }
         if (args.Length == 1 && args[0] == "--health-policy-check") { CheckTunnelHealthPolicy(); return 0; }
@@ -147,6 +154,32 @@ internal static partial class Program
 
     private static async Task TestProcessRunnerAsync(string root)
     {
+        // Short processes must be in the job before executing, even when
+        // they immediately exit. Verify exact argument/stream round trips
+        // under the user's 12-way parallel capacity.
+        var fixture = Environment.ProcessPath ?? throw new InvalidOperationException("Missing test executable");
+        string[] values = ["", "two words", "a\\b\\", "quote\"inside", "汉字", "literal&|<>^%"];
+        var waves = Enumerable.Range(0, 12).Select(async i =>
+        {
+            var expected = values.Concat([i.ToString()]).ToArray();
+            var result = await ProcessRunner.RunAsync(fixture, ["--process-argv-fixture", .. expected],
+                cwd: root, timeoutSeconds: 15, utf8Output: true);
+            var actual = System.Text.Json.JsonSerializer.Deserialize<string[]>(result.Stdout.Trim());
+            return result.ExitCode == 23 && !result.TimedOut && !result.StdoutTruncated && !result.StderrTruncated &&
+                result.Stderr.Trim() == "fixture-stderr" && actual is not null && actual.SequenceEqual(expected);
+        }).ToArray();
+        Assert((await Task.WhenAll(waves)).All(ok => ok), "12 creation-time job launches preserve argv, stderr, stdin EOF and exit status");
+        for (var i = 0; i < 16; i++)
+        {
+            var fast = await ProcessRunner.RunAsync("cmd.exe", ["/d", "/c", "exit 0"], timeoutSeconds: 5);
+            Assert(fast.ExitCode == 0 && !fast.TimedOut, "short-lived command must not race job assignment");
+        }
+        var refused = false;
+        try { await ProcessRunner.RunAsync(Path.Combine(root, "missing-" + Guid.NewGuid() + ".exe"), []); }
+        catch (FileMcpException) { refused = true; }
+        Assert(refused, "failed creation must fail closed");
+        Console.WriteLine("windows-creation-time-job: 12 parallel argv round trips + 16 fast exits + invalid launch: ok");
+
         var timeout = await ProcessRunner.RunAsync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 10"], timeoutSeconds: 1);
         Assert(timeout.TimedOut, "process timeout");
 
@@ -685,7 +718,9 @@ internal static partial class Program
     {
         var workspace = Path.Combine(root, "http"); Directory.CreateDirectory(workspace); File.WriteAllText(Path.Combine(workspace, "hello.txt"), "hello");
         var port = FreePort(); var token = new string('a', 64);
-        await using var server = new LocalMcpServer((ushort)port, workspace, "", "", false, token, _ => { });
+        var catalogEvents = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var server = new LocalMcpServer((ushort)port, workspace, "", "", false, token,
+            message => { if (message.StartsWith("catalog_discovery ", StringComparison.Ordinal)) catalogEvents.Enqueue(message); });
         await server.StartAsync();
 
         server.CancelListenerForTest();
@@ -749,6 +784,14 @@ internal static partial class Program
             .ToHashSet(StringComparer.Ordinal).SetEquals(expectedCuaNames),
             "legacy CUA catalog is complete with shell disabled");
         Console.WriteLine("windows-legacy-CUA-discovery-without-shell: ok");
+        Assert(catalogEvents.Last().StartsWith($"catalog_discovery protocol=legacy listener=host principal=shared_or_local tools={legacyTools.Count} cua=15 bytes=", StringComparison.Ordinal),
+            "legacy catalog diagnostic matches actual response");
+        var priorEvents = catalogEvents.Count;
+        var rejectedList = await SendHttpAsync(port, "POST", "/mcp",
+            new Dictionary<string, string> { ["Content-Type"] = "application/json" },
+            "{\"jsonrpc\":\"2.0\",\"id\":392,\"method\":\"tools/list\",\"params\":{}}");
+        Assert(rejectedList.StartsWith("HTTP/1.1 401", StringComparison.Ordinal) && catalogEvents.Count == priorEvents,
+            "unauthorized request does not emit catalog diagnostics");
 
         var modernHeaders = AuthHeaders(token); modernHeaders["MCP-Protocol-Version"] = FileMcpConstants.ModernProtocolVersion; modernHeaders["Mcp-Method"] = "tools/list";
         var modernBody = new JsonObject
@@ -764,6 +807,8 @@ internal static partial class Program
             .ToHashSet(StringComparer.Ordinal);
         Assert(modernNames.SetEquals(legacyNames) && modernTools.Count == legacyTools.Count,
             "modern tools list matches legacy tool names without order-dependent indices");
+        Assert(catalogEvents.Last().StartsWith($"catalog_discovery protocol=modern listener=host principal=shared_or_local tools={modernTools.Count} cua=15 bytes=", StringComparison.Ordinal),
+            "modern catalog diagnostic matches actual response");
         Assert(modernTools.First(tool => tool!["name"]!.GetValue<string>() == "file_info")!
             ["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "file_info is read-only");
         Assert(!modernTools.First(tool => tool!["name"]!.GetValue<string>() == "move_file")!

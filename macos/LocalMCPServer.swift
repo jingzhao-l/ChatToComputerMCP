@@ -13,7 +13,7 @@ private let mcpModernProtocolVersion = "2026-07-28"
 private let mcpLegacySupportedVersions = ["2025-03-26", "2025-06-18", "2025-11-25"]
 private let mcpAllSupportedVersions = [mcpModernProtocolVersion] + mcpLegacySupportedVersions.reversed()
 private let mcpServerName = "chat-to-computer-mcp"
-private let mcpServerVersion = "0.7.5-swift"
+private let mcpServerVersion = "0.7.6-swift"
 private let maxFileBytes = 5_000_000
 private let maxWriteBytes = 5_000_000
 private let maxPatchAggregateBytes = 32_000_000
@@ -4431,7 +4431,7 @@ final class LocalMCPServer {
         case "ping":
             return jsonRPCResult(id: id, result: [:])
         case "tools/list":
-            return jsonRPCResult(id: id, result: ["tools": toolDefinitions(for: verifiedClient)])
+            return catalogDiscoveryResponse(id: id, modern: false, verifiedClient: verifiedClient)
         case "tools/call":
             return callTool(id: id, params: params, modern: false,
                             verifiedClient: verifiedClient, requestAlive: requestAlive)
@@ -4454,9 +4454,7 @@ final class LocalMCPServer {
         case "ping":
             return jsonRPCResult(id: id, result: modernCompleteResult([:]))
         case "tools/list":
-            var result = modernCompleteResult(["tools": toolDefinitions(for: verifiedClient)])
-            addCacheMetadata(to: &result, ttlMs: 30_000)
-            return jsonRPCResult(id: id, result: result)
+            return catalogDiscoveryResponse(id: id, modern: true, verifiedClient: verifiedClient)
         case "tools/call":
             return callTool(id: id, params: params, modern: true,
                             verifiedClient: verifiedClient, requestAlive: requestAlive)
@@ -4468,6 +4466,22 @@ final class LocalMCPServer {
                 status: 404
             )
         }
+    }
+
+    // Record the catalog generated for an authenticated list request.
+    // This is not proof that a remote client received or imported it.
+    private func catalogDiscoveryResponse(id: Any, modern: Bool, verifiedClient: VerifiedOAuthClient?) -> Data {
+        let definitions = toolDefinitions(for: verifiedClient)
+        var result: [String: Any] = ["tools": definitions]
+        if modern {
+            result = modernCompleteResult(result)
+            addCacheMetadata(to: &result, ttlMs: 30_000)
+        }
+        let response = jsonRPCResult(id: id, result: result)
+        let cuaCount = definitions.filter { ($0["name"] as? String)?.hasPrefix("cua_") == true }.count
+        let listener = cuaGuest ? "guest" : (cuaRelayOnly ? "relay" : "host")
+        log("catalog_discovery protocol=\(modern ? "modern" : "legacy") listener=\(listener) principal=\(verifiedClient == nil ? "shared_or_local" : "verified_client") tools=\(definitions.count) cua=\(cuaCount) bytes=\(response.count)\n")
+        return response
     }
 
     private func authenticatedToolCall(
