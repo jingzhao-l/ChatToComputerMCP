@@ -45,7 +45,11 @@ spawned process alone is displayed as **Connecting to OpenAI**, not
 reports **Reconnecting**, preserves ongoing commands and lets the tunnel
 client's built-in retry/backoff self-heal first. After a further minute of
 confirmed stalling, an auto-connected session may restart its tunnel only if
-there are no active synchronous or asynchronous command jobs. Recovery
+there are no active commands, workspace operations or CUA work. On macOS,
+the watchdog re-reads the current health probe immediately before requesting
+transport termination, and checks local readiness and idle work again. A fresh
+poll or an unavailable diagnostic vetoes a queued restart. Previous poll
+evidence is cleared as soon as the runtime leaves its running state. Recovery
 attempts have a five-minute cooldown; deliberate Disconnect turns them off.
 After Mac wake the watchdog rechecks immediately; if the local service has
 already stopped or failed, it schedules an immediate reconnect. The Activity

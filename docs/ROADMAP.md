@@ -282,3 +282,33 @@ external providers and OS security boundaries must be verified independently.
   no skipped assertions, no retry of a failed kill.
 - Continue PR #34 at the new exact head; retain version 0.7.6 candidate.
   No additional tag until the full native matrix succeeds.
+
+
+### Maintenance checkpoint — 2026-12-10 (confirmed release / macOS watchdog)
+
+- v0.7.6 registry latest and GitHub Release confirmed; publication workflow
+  48321835375 all seven jobs passed, published commit
+  b0c33a60847171dfc2d6572051f5a1862c0b72fd. Installed/selected Mac bundle
+  0.7.6 passed strict codesign, but live process executable and global
+  CLI are still 0.7.3. Do not activate across an active or shared MCP
+  session. Official tarball independent download timed out, so isolated
+  install/rollback not yet proven this round.
+- Issue #17: fix stale queued Mac GUI watchdog recovery requests by taking
+  a fresh health observation and rechecking local listener and active work
+  before termination; clear runtime cloud health outside running state.
+  Native isolated runtime suite exit 0, 40 HTTP fuzz cases configured,
+  extended search enabled, actual local authenticated commands retained
+  across recovery. Live transport child fixture + injected test clock
+  verifies fresh poll and missing diagnostic veto, busy command veto,
+  confirmed idle restart, fresh post-restart poll and retained local auth.
+  Evidence SHA-256 5b56cbb61ed1e3b45380abd65282f174aa4d0be2568d5c02253cad04efbb9fe8.
+  No production fault injection; historical cloud outage root cause remains open.
+- Main Verify 48321801228 failed Windows ARM64 job 148366047679:
+  SupervisorChecks running barrier observed launch_failed without a
+  diagnostic. Same commit passed ARM64 protected release and prior PR
+  gates, so intermittent launch failure remains unrooted; do not label
+  it merely a test race. Investigate supervised worker launch failure,
+  obtain native Windows evidence before next release. No new tag until
+  exact candidate CI and relevant risks pass.
+- Continue fix/mac-cloud-health-recovery-20261210; candidate is not a new
+  released version. Retain independent evidence and rollback bundle.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Revalidate cloud polling and local gateway readiness immediately before a queued macOS watchdog restart; preserve active commands and CUA work, and clear obsolete connection evidence during stop/reconnect. Add native runtime regressions for stale watchdog requests, missing diagnostics, busy/idle recovery and preserved local authentication.
+
 ## [0.7.6] — 2026-12-08
 
 - On Windows, place supervised subprocesses into a dedicated kill-on-close Job Object at creation time; verify membership while suspended before resuming. This removes the start/attach race for short-lived searches and prevents uncontained startup of supervised command and stdio workers. Limit inherited handles to the child's own stdio pipes; preserve the separate one-shot app launch behavior.
