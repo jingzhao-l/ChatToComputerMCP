@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,8 +14,25 @@ internal sealed record SupervisedCommandRecord(string SessionId, string RequestI
 }
 
 internal sealed record SupervisedOutputChunk(int Cursor, string Text);
+// Local private status only. Never persist exception text, paths, argv or environment.
+internal sealed record SupervisedFailure(string Stage, string Kind, int? NativeCode)
+{
+    internal bool Valid => Stage is ("command_input" or "command_digest" or "workspace" or "shell_plan" or "contained_process" or "status_publish" or "monitor" or "cleanup") &&
+        Kind is ("digest_mismatch" or "native" or "io" or "validation" or "authorization" or "invalid_operation" or "other") &&
+        NativeCode is null or >= 0;
+    internal static SupervisedFailure From(string stage, Exception ex) => ex switch
+    {
+        FileMcpException { NativeErrorCode: int code } => new(stage, "native", code),
+        Win32Exception native => new(stage, "native", native.NativeErrorCode),
+        UnauthorizedAccessException => new(stage, "authorization", null),
+        IOException io => new(stage, "io", io.HResult & 0xffff),
+        FileMcpException => new(stage, "validation", null),
+        InvalidOperationException => new(stage, "invalid_operation", null),
+        _ => new(stage, "other", null)
+    };
+}
 internal sealed record SupervisedCommandStatus(string State, int? ExitCode,
-    SupervisedOutputChunk[] Chunks, int LastCursor, DateTimeOffset UpdatedAt)
+    SupervisedOutputChunk[] Chunks, int LastCursor, DateTimeOffset UpdatedAt, SupervisedFailure? Failure = null)
 {
     internal bool Terminal => State is not ("starting" or "running" or "stopping");
     internal static SupervisedCommandStatus Initial() => new("starting", null, [], 0, DateTimeOffset.UtcNow);
@@ -32,7 +50,22 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
     {
         CommandReceiptLedger.RefuseLinks(path);
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try { File.WriteAllText(temp, JsonSerializer.Serialize(value)); File.Move(temp, path, true); }
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(value));
+            // Readers/endpoint security may temporarily open the destination without
+            // FILE_SHARE_DELETE. Retry only the same already-written atomic rename,
+            // never command execution, and only for native sharing/lock conflicts.
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                CommandReceiptLedger.RefuseLinks(path);
+                try { File.Move(temp, path, true); break; }
+                catch (IOException ex) when (OperatingSystem.IsWindows() &&
+                    (ex.HResult & 0xffff) is (32 or 33) && clock.ElapsedMilliseconds < 500)
+                { Thread.Sleep(20); }
+            }
+        }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
@@ -61,6 +94,7 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
     {
         var status = Read<SupervisedCommandStatus>(StatusPath, 1_600_000);
         if (status.State is not ("starting" or "running" or "stopping" or "exited" or "cancelled" or "timed_out" or "launch_failed" or "interrupted") ||
+            (status.Failure is not null && (!status.Failure.Valid || status.State is not ("launch_failed" or "interrupted"))) ||
             status.LastCursor < 0 || status.Chunks.Length > 256 ||
             status.Chunks.Sum(chunk => Encoding.UTF8.GetByteCount(chunk.Text)) > 262_144 ||
             status.Chunks.Any(chunk => chunk.Cursor <= 0 || chunk.Cursor > status.LastCursor) ||
@@ -82,12 +116,18 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
         try
         {
             process.StandardInput.Write(command); process.StandardInput.Close();
-            var deadline = DateTime.UtcNow.AddSeconds(8);
-            while (DateTime.UtcNow < deadline)
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed < TimeSpan.FromSeconds(8))
             {
                 var status = ReadStatus();
                 if (status.State != "starting") return;
-                if (process.HasExited) break;
+                if (process.HasExited)
+                {
+                    // The worker may have published its final status between our
+                    // previous read and HasExited. Read once more, do not relaunch.
+                    if (ReadStatus().State != "starting") return;
+                    break;
+                }
                 Thread.Sleep(25);
             }
             throw new FileMcpException("Worker did not acknowledge launch");
@@ -108,11 +148,20 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
         // Read raw state while holding the exclusive worker lock.
         if (Read<SupervisedCommandStatus>(job.StatusPath, 1_600_000).State != "starting")
             throw new FileMcpException("Worker cannot run a prior job twice");
-        Console.InputEncoding = new UTF8Encoding(false);
-        var command = Console.In.ReadToEnd();
+        string command;
+        try
+        {
+            Console.InputEncoding = new UTF8Encoding(false);
+            command = Console.In.ReadToEnd();
+        }
+        catch (Exception ex)
+        {
+            job.Publish(SupervisedCommandStatus.Initial() with { State = "launch_failed", Failure = SupervisedFailure.From("command_input", ex) });
+            throw;
+        }
         if (Encoding.UTF8.GetByteCount(command) > 8_000_000 || SupervisedCommandRecord.Digest(command) != record.CommandDigest)
         {
-            job.Publish(SupervisedCommandStatus.Initial() with { State = "launch_failed" }); return;
+            job.Publish(SupervisedCommandStatus.Initial() with { State = "launch_failed", Failure = new("command_digest", "digest_mismatch", null) }); return;
         }
         var gate = new object();
         var state = "starting";
@@ -133,28 +182,37 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
         SupervisedCommandStatus Snapshot() { lock (gate) return new(state, code, chunks.ToArray(), sequence, DateTimeOffset.UtcNow); }
         if (File.Exists(job.CancelPath)) { job.Publish(Snapshot() with { State = "cancelled" }); return; }
         ShellExecutionPlan? plan = null;
+        var stage = "workspace";
+        var childStarted = false;
         try
         {
             var resolver = new SafePathResolver(record.Root);
             if (!string.Equals(resolver.Root, record.Root, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(resolver.Resolve(Path.GetRelativePath(record.Root, record.Cwd)), record.Cwd, StringComparison.OrdinalIgnoreCase))
                 throw new FileMcpException("Worker directory authorization changed");
+            stage = "shell_plan";
             plan = ShellExecutionPlan.Build(record.Root, record.Cwd, command, record.Shell, record.Timeout, record.Image);
+            stage = "contained_process";
             using var child = ProcessRunner.StartManaged(plan.Executable, plan.Arguments, plan.Cwd, plan.Environment, Append, Finish);
+            childStarted = true;
             lock (gate) if (state == "starting") state = "running";
-            var deadline = DateTime.UtcNow.AddSeconds(record.Timeout);
+            var clock = Stopwatch.StartNew();
             SupervisedCommandStatus? previous = null;
             while (true)
             {
+                stage = "monitor";
                 var status = Snapshot();
                 if (status.Terminal)
                 {
+                    stage = "cleanup";
                     child.StopSynchronously(); plan.Cleanup?.Invoke(); plan = null;
+                    stage = "status_publish";
                     job.Publish(status); break;
                 }
                 if (previous is null || previous.State != status.State || previous.LastCursor != status.LastCursor)
-                { job.Publish(status); previous = status; }
-                if (reason is null && (File.Exists(job.CancelPath) || DateTime.UtcNow >= deadline))
+                { stage = "status_publish"; job.Publish(status); previous = status; }
+                stage = "monitor";
+                if (reason is null && (File.Exists(job.CancelPath) || clock.Elapsed >= TimeSpan.FromSeconds(record.Timeout)))
                 {
                     lock (gate)
                     {
@@ -165,7 +223,15 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
                 Thread.Sleep(80);
             }
         }
-        catch { job.Publish(Snapshot() with { State = "launch_failed", ExitCode = null }); throw; }
+        catch (Exception ex)
+        {
+            // Once a child has run, failure to persist progress is not evidence
+            // that it never executed. Preserve captured output, never replay it.
+            var failure = SupervisedFailure.From(stage, ex);
+            try { job.Publish(Snapshot() with { State = childStarted ? "interrupted" : "launch_failed", ExitCode = null, Failure = failure }); }
+            catch { Trace.WriteLine($"Worker status unavailable: {failure.Stage}/{failure.Kind}/{failure.NativeCode}"); }
+            throw;
+        }
         finally { plan?.Cleanup?.Invoke(); }
     }
 }

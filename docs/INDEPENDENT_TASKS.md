@@ -38,3 +38,13 @@ approved image and installed engine.
 Mac regression kills an actual fixture gateway PID and verifies worker
 survival, original session identity, no duplicate execution, final output,
 terminal receipt and targeted cancellation. Windows equivalent regression is included in the native Windows x64 suite; hosted CI has executed it. A Windows-targeting compile alone is not native execution evidence. Physical Windows and reboot/ARM64 scenarios remain separate.
+
+Windows independent worker status now retains a fixed failure stage, category
+and optional native error number in the existing private job directory. It
+never adds exception messages, command text, arguments or environment values
+to diagnostics. Existing status files remain readable. A transient sharing
+conflict may retry the same atomic status-file rename for at most 500 ms; it
+never retries the command. If a child has started and later supervision or
+status publication fails, the terminal state is interrupted rather than a
+claim that execution never began. A launch failure likewise does not authorize
+replaying a command without checking external effects.

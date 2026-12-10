@@ -312,3 +312,36 @@ external providers and OS security boundaries must be verified independently.
   exact candidate CI and relevant risks pass.
 - Continue fix/mac-cloud-health-recovery-20261210; candidate is not a new
   released version. Retain independent evidence and rollback bundle.
+
+### Maintenance checkpoint — 2026-12-11 (Windows independent-worker reliability)
+
+- PR #35 prior head c6c6065f74f02b09494b072470da667b0bcb3a3e passed all
+  five jobs in Verify 48573012294. Keep its verified macOS watchdog fix.
+- Issue #36 remains an observed intermittent ARM64 worker launch failure,
+  not a demonstrated cause. The worker previously discarded all exception
+  details and used launch_failed even when supervision/status publication
+  failed after successful child start. It also had no bounded recovery for
+  atomic status rename sharing conflicts. Persist only a validated stage,
+  category and optional native error code in private worker status; retain
+  legacy status readability and existing receipt/owner checks. Retry only
+  the same completed atomic rename on Windows error 32/33, for 500 ms,
+  never relaunch a command. Use monotonic timing; conservatively report
+  interrupted for failure after confirmed child start.
+- New native tests run actual worker digest refusal, invalid isolated shell
+  plan, missing executable/native code, and transient/persistent Windows
+  sharing conflicts; retain original gateway-kill recovery and cancellation
+  tests. The portable codec regression passed on Mac. Windows full solution
+  cross-build Release warnings-as-errors 0/0, npm 22/22, catalog 33+15,
+  npm dry pack 126 files / 39636502 bytes, diff check passed. First cross-
+  build had a test-local variable collision, corrected before clean rebuild.
+  Initial ad-hoc package check expected an array; corrected read of npm 12
+  manifest succeeded. Native Windows behavior remains gated by fresh CI.
+  Evidence SHA-256: crossbuild 6847e4f274292533c02a256032bb52423581b59f0438ea3cd910ac221c4ef31e;
+  codec 5ac8c9215823a744c5e309b2e70cf3a61801a8b2b2b165166c48a2ef93ff92ce;
+  npm 6606e294ddc7115224a45ff7b22bb0f9eae3a49bf178afba12f1fe016b82c49d;
+  pack 229d76d482e42b5b8b6db8b356c49204a20ac8e732887ea24abfb39ecc763a18.
+- Continue same PR #35, exact new head. Do not treat a single native pass
+  as proof of historical Issue #36 root cause. Require native regressions,
+  inspect classified failure if reproduced, then determine release scope.
+  Version remains 0.7.6 until gate and next release scope are established.
+  No production restart, permission expansion or desktop control.

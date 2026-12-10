@@ -499,7 +499,7 @@ internal sealed class WindowsJob : IDisposable
         {
             var error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            throw new FileMcpException($"Could not create a Windows Job Object: {new Win32Exception(error).Message}");
+            throw new FileMcpException($"Could not create a Windows Job Object: {new Win32Exception(error).Message}", error);
         }
 
         var limits = new NativeMethods.JobObjectExtendedLimitInformation
@@ -522,7 +522,7 @@ internal sealed class WindowsJob : IDisposable
             {
                 var error = Marshal.GetLastWin32Error();
                 handle.Dispose();
-                throw new FileMcpException($"Could not configure the Windows Job Object: {new Win32Exception(error).Message}");
+                throw new FileMcpException($"Could not configure the Windows Job Object: {new Win32Exception(error).Message}", error);
             }
         }
         finally
@@ -536,7 +536,10 @@ internal sealed class WindowsJob : IDisposable
     internal bool Contains(IntPtr process)
     {
         if (!NativeMethods.IsProcessInJob(process, _handle, out var contained))
-            throw new FileMcpException($"Could not verify Windows Job Object membership: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+        {
+            var code = Marshal.GetLastWin32Error();
+            throw new FileMcpException($"Could not verify Windows Job Object membership: {new Win32Exception(code).Message}", code);
+        }
         return contained;
     }
 
