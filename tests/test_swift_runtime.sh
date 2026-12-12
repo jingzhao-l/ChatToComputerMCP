@@ -804,6 +804,7 @@ waitFor({ isFailed(second.state) }, timeout: 5, label: "profile lock failure")
 first.stop()
 waitFor({ first.state == .stopped }, timeout: 5, label: "first stop")
 precondition(!FileManager.default.fileExists(atPath: locator.path), "stopped runtime leaked its health locator")
+precondition(first.cloudHealthSnapshot == .awaitingPoll, "stopped runtime retained successful poll evidence")
 waitFor({ !holdsIdleSleepAssertion() }, timeout: 2, label: "idle sleep assertion released after stop")
 second.start(secondConfig)
 waitFor({ second.state == .running }, timeout: 5, label: "second recovery")
@@ -822,13 +823,29 @@ let crashMarker = root.appendingPathComponent("transport-crash")
 let transportToken = root.appendingPathComponent("transport-token")
 setenv("MCP_TEST_TRANSPORT_EXIT_FILE", crashMarker.path, 1)
 setenv("MCP_TEST_TRANSPORT_TOKEN_FILE", transportToken.path, 1)
-let recover = LocalMCPRuntime(profileDirectory: profileDirectory, dataDirectory: root.appendingPathComponent("isolated-recovery-data"))
+final class RuntimeHealthClock {
+    private let lock = NSLock()
+    private var value = Date().timeIntervalSince1970
+    func now() -> TimeInterval { lock.lock(); defer { lock.unlock() }; return value }
+    func advance(_ seconds: TimeInterval) { lock.lock(); value += seconds; lock.unlock() }
+}
+let recoveryClock = RuntimeHealthClock()
+let recover = LocalMCPRuntime(profileDirectory: profileDirectory,
+    dataDirectory: root.appendingPathComponent("isolated-recovery-data"), healthNow: recoveryClock.now)
 let recoveryConfig = LocalMCPConfiguration(tunnelID: "tunnel_0123456789abcdef0123456789abcdef",
     apiKey: "test-key", profile: "transport-recovery-" + UUID().uuidString, port: 18096,
     allowedDirectory: transportRoot.path, healthAddress: "127.0.0.1:0", gitUserName: "", gitUserEmail: "", enableCommands: true)
 recover.start(recoveryConfig)
 waitFor({ recover.state == .running && FileManager.default.fileExists(atPath: transportToken.path) }, timeout: 10, label: "transport recovery fixture")
 let recoveredToken = try String(contentsOf: transportToken, encoding: .utf8)
+let recoveryPoll = root.appendingPathComponent("recovery-poll.json")
+setenv("MCP_TEST_POLL_FILE", recoveryPoll.path, 1)
+func publishRecoveryPoll(_ timestamp: TimeInterval) throws {
+    try "{\"control_plane_poll\":{\"value\":\(timestamp)}}".write(to: recoveryPoll, atomically: true, encoding: .utf8)
+}
+try publishRecoveryPoll(recoveryClock.now())
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .connected }, timeout: 8, label: "verified poll before crash")
 func transportRPC(_ name: String, _ arguments: [String: Any]) throws -> [String: Any] {
     let body = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": ["name": name, "arguments": arguments]])
@@ -847,6 +864,7 @@ let launched = try transportRPC("start_command", ["request_id": "transport-job",
 let retainedID = launched["session_id"] as! String
 try Data().write(to: crashMarker)
 waitFor({ recover.state == .starting }, timeout: 8, label: "transport reconnect state")
+precondition(recover.cloudHealthSnapshot == .awaitingPoll, "reconnecting runtime retained successful poll evidence")
 let retainedDuring = try transportRPC("read_command_output", ["session_id": retainedID])
 precondition(retainedDuring["state"] as? String == "running")
 waitFor({ recover.state == .running }, timeout: 12, label: "transport reconnected")
@@ -864,6 +882,53 @@ while Date() < retainedDeadline {
     Thread.sleep(forTimeInterval: 0.05)
 }
 precondition(retainedFinished)
+// A recovery request can be delayed in the GUI until a successful poll or
+// a failed local diagnostic supersedes the old stall. Exercise the real
+// runtime/child path rather than directly invoking its health policy.
+try publishRecoveryPoll(recoveryClock.now())
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .connected }, timeout: 8, label: "verified replacement child")
+recoveryClock.advance(181)
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .stalled }, timeout: 8, label: "live child stalled")
+try publishRecoveryPoll(recoveryClock.now())
+recover.restartStalledTunnelIfIdle { _ in }
+precondition(recover.cloudHealthSnapshot == .connected && recover.state == .running,
+    "stale GUI request restarted a newly healthy child")
+let stalePoll = recoveryClock.now()
+recoveryClock.advance(181)
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .stalled }, timeout: 8, label: "second stall")
+try "{}".write(to: recoveryPoll, atomically: true, encoding: .utf8)
+recover.restartStalledTunnelIfIdle { _ in }
+precondition(recover.cloudHealthSnapshot == .awaitingPoll && recover.state == .running,
+    "stale GUI request restarted child after diagnostic loss")
+try publishRecoveryPoll(stalePoll)
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .stalled }, timeout: 8, label: "confirmed stall")
+try FileManager.default.removeItem(at: transportRoot.appendingPathComponent("release"))
+let busy = try transportRPC("start_command", ["request_id": "watchdog-busy",
+    "command": "printf alive; while [ ! -f release ]; do sleep 0.1; done; printf finished", "timeout_seconds": 30])
+let busyID = busy["session_id"] as! String
+recover.restartStalledTunnelIfIdle { _ in }
+precondition(recover.cloudHealthSnapshot == .stalled && recover.state == .running,
+    "watchdog restarted transport while a command was active")
+try Data().write(to: transportRoot.appendingPathComponent("release"))
+waitFor({
+    (try? transportRPC("read_command_output", ["session_id": busyID])["state"] as? String) == "exited"
+}, timeout: 10, label: "watchdog busy command completion")
+recover.restartStalledTunnelIfIdle { _ in }
+waitFor({ recover.state == .starting }, timeout: 8, label: "confirmed idle stall recovery")
+precondition(recover.cloudHealthSnapshot == .awaitingPoll)
+try publishRecoveryPoll(recoveryClock.now())
+waitFor({ recover.state == .running }, timeout: 12, label: "watchdog replacement transport")
+recover.checkCloudHealthNow()
+waitFor({ recover.cloudHealthSnapshot == .connected }, timeout: 8, label: "watchdog verified recovery")
+let watchdogToken = try String(contentsOf: transportToken, encoding: .utf8)
+precondition(watchdogToken == recoveredToken,
+    "watchdog changed local authentication identity")
+unsetenv("MCP_TEST_POLL_FILE")
+print("runtime-watchdog-fresh-evidence-and-idle-recovery: ok")
 recover.stop()
 waitFor({ recover.state == .stopped }, timeout: 8, label: "recovered transport stop")
 unsetenv("MCP_TEST_TRANSPORT_EXIT_FILE")

@@ -17,7 +17,7 @@ internal static class ProcessLaunchGate
         lock (Sync)
         {
             try { return Process.Start(info) ?? throw new FileMcpException("Process did not start."); }
-            catch (Win32Exception ex) { throw new FileMcpException($"Could not launch process: {ex.Message}"); }
+            catch (Win32Exception ex) { throw new FileMcpException($"Could not launch process: {ex.Message}", ex.NativeErrorCode); }
         }
     }
     internal static bool Start(Process process)
@@ -184,8 +184,11 @@ internal sealed class ContainedProcess : IDisposable
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
     }
 
-    private static FileMcpException NativeError(string operation) =>
-        new($"{operation}: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+    private static FileMcpException NativeError(string operation)
+    {
+        var code = Marshal.GetLastWin32Error();
+        return new($"{operation}: {new Win32Exception(code).Message}", code);
+    }
 
     private sealed class PipePair(SafeFileHandle parent, SafeFileHandle child) : IDisposable
     {

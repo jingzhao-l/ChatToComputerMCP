@@ -31,6 +31,13 @@ internal static partial class Program
         }
         if (args.Length == 2 && args[0] == "--supervisor-fixture") { SupervisorFixture(args[1]); return 0; }
         if (args.Length == 2 && args[0] == "--command-worker") { try { CommandSupervisor.RunWorker(args[1]); return 0; } catch { return 1; } }
+        if (args.Length == 1 && args[0] == "--supervisor-status-codec-check")
+        {
+            var codecRoot = Path.Combine(Path.GetTempPath(), "ctcmcp-status-codec-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(codecRoot);
+            try { TestSupervisedStatusCodec(codecRoot); return 0; }
+            finally { Directory.Delete(codecRoot, true); }
+        }
         if (args.Length == 1 && args[0] == "--health-policy-check") { CheckTunnelHealthPolicy(); return 0; }
         if (args.Length > 0 && args[0] is "init" or "doctor" or "run" or "health")
             return await RunFakeTunnelClientAsync(args);
@@ -80,6 +87,7 @@ internal static partial class Program
             await TestFilesystemAndToolsAsync(root);
             await TestAgentToolsAsync(root);
             await TestCuaAsync(root);
+            await TestSupervisedFailureDiagnosticsAsync(root);
             await TestSupervisedRecoveryAsync(root);
             await TestWindowsReceiptLedgerAsync(root);
             await TestCodexHistoryAsync(root);
