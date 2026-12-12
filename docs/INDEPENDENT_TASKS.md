@@ -44,7 +44,10 @@ and optional native error number in the existing private job directory. It
 never adds exception messages, command text, arguments or environment values
 to diagnostics. Existing status files remain readable. A transient sharing
 conflict may retry the same atomic status-file rename for at most 500 ms; it
-never retries the command. If a child has started and later supervision or
+never retries the command. Windows may report a held destination as access
+denied (error 5), which is ambiguous: the same bounded retry applies, but
+permanent denial fails closed without changing permissions or file attributes.
+If a child has started and later supervision or
 status publication fails, the terminal state is interrupted rather than a
 claim that execution never began. A launch failure likewise does not authorize
 replaying a command without checking external effects.

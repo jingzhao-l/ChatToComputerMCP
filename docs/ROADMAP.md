@@ -345,3 +345,28 @@ external providers and OS security boundaries must be verified independently.
   inspect classified failure if reproduced, then determine release scope.
   Version remains 0.7.6 until gate and next release scope are established.
   No production restart, permission expansion or desktop control.
+
+### Maintenance checkpoint — 2026-12-12 (resume native rename fix)
+
+- Verify 48671969671 at 86074af15d481e739f2405b8d73d0e799741818e:
+  both Mac jobs and secret scan passed; both Windows architectures failed
+  on status-file replacement with UnauthorizedAccessException. Windows
+  may report held-destination rename as error 5, not only 32/33. Resume
+  the previous session's exact three-file local correction (patch SHA256
+  11bd81573ec584a187dc0ff961cc5f1463c1b3695f49d6fbadd575c01d6c7245).
+  Bounded retry includes precisely native error 5 without changing ACLs
+  or attributes; permanent refusal fails closed. Portable tests cover
+  classifier and diagnostic number; native tests assert persistent lock
+  and read-only refusal preserve bytes/attributes and remove temp files.
+  Previous session's actual full Windows cross-build 0 warnings/0 errors,
+  codec PASS, logs SHA256 b3252c98122670295af81ef8a5029a271b5b072d283f62b02a6909b6da533f34
+  and 5ac8c9215823a744c5e309b2e70cf3a61801a8b2b2b165166c48a2ef93ff92ce.
+  No other worktree owner process found during resumption; no duplicate
+  local cross-build. Require new exact-head native gates before merge.
+- Official v0.7.6 tarball saved by previous session (39634069 bytes) was
+  rehashed against current registry SHA512 integrity and matches; isolated
+  npm-installed CLI reports 0.7.6. Registry gitHead b0c33a60847171dfc2d6572051f5a1862c0b72fd.
+  Existing production app and CLI activation remain separate; no forced
+  restart. Finish isolated native install/rollback evidence before upgrade.
+- Historical #36 and #17 remain open: observed errors do not yet establish
+  the original intermittent ARM64 failure or historical cloud outage root cause.

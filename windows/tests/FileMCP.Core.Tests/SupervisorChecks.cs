@@ -44,6 +44,14 @@ internal static partial class Program
         var refused = false;
         try { _ = job.ReadStatus(); } catch (FileMcpException) { refused = true; }
         Assert(refused, "unknown diagnostic stage is rejected");
+        Assert(SupervisedCommandJob.IsRetryableRenameFailure(new IOException("sharing", unchecked((int)0x80070020))) &&
+            SupervisedCommandJob.IsRetryableRenameFailure(new IOException("lock", unchecked((int)0x80070021))) &&
+            SupervisedCommandJob.IsRetryableRenameFailure(new UnauthorizedAccessException("denied")) &&
+            !SupervisedCommandJob.IsRetryableRenameFailure(new IOException("disk full", unchecked((int)0x80070070))) &&
+            !SupervisedCommandJob.IsRetryableRenameFailure(new FileNotFoundException()),
+            "rename retry classifier accepts only specified native errors");
+        Assert(SupervisedFailure.From("status_publish", new UnauthorizedAccessException("private diagnostic sentinel")) ==
+            new SupervisedFailure("status_publish", "authorization", 5), "ambiguous error 5 remains authorization diagnostic");
         Console.WriteLine("PASS: worker status compatibility, bounded diagnostics and privacy");
     }
 
@@ -77,8 +85,9 @@ internal static partial class Program
             var blocked = false;
             var clock = Stopwatch.StartNew();
             try { SupervisedCommandJob.Write(path, "must-not-replace"); }
-            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { blocked = true; }
-            Assert(blocked && clock.Elapsed < TimeSpan.FromSeconds(3), "persistent sharing conflict fails within bounded time");
+            catch (Exception ex) when (SupervisedCommandJob.IsRetryableRenameFailure(ex)) { blocked = true; }
+            Assert(blocked && clock.Elapsed >= TimeSpan.FromMilliseconds(400) && clock.Elapsed < TimeSpan.FromSeconds(3),
+                "persistent sharing conflict exhausts the bounded retry and fails closed");
             Assert(File.ReadAllText(path) == "\"old\"", "failed publication preserves previous complete status");
         }
         using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -95,6 +104,17 @@ internal static partial class Program
         }
         Assert(File.ReadAllText(path) == "\"new\"" && !Directory.EnumerateFiles(root, "sharing-status.json.tmp-*").Any(),
             "transient sharing conflict recovers by publishing the same temp file, with no partial status");
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+        try
+        {
+            var refused = false;
+            try { SupervisedCommandJob.Write(path, "must-not-replace-readonly"); }
+            catch (Exception ex) when (SupervisedCommandJob.IsRetryableRenameFailure(ex)) { refused = true; }
+            Assert(refused && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0 && File.ReadAllText(path) == "\"new\"",
+                "permanent denial preserves file and readonly attribute");
+            Assert(!Directory.EnumerateFiles(root, "sharing-status.json.tmp-*").Any(), "denied publication cleans temporary file");
+        }
+        finally { File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly); }
         Console.WriteLine("PASS: native independent-worker digest/plan/launch diagnostics and atomic sharing recovery");
     }
 

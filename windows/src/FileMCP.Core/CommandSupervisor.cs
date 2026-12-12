@@ -24,7 +24,7 @@ internal sealed record SupervisedFailure(string Stage, string Kind, int? NativeC
     {
         FileMcpException { NativeErrorCode: int code } => new(stage, "native", code),
         Win32Exception native => new(stage, "native", native.NativeErrorCode),
-        UnauthorizedAccessException => new(stage, "authorization", null),
+        UnauthorizedAccessException denied => new(stage, "authorization", denied.HResult == unchecked((int)0x80070005) ? 5 : null),
         IOException io => new(stage, "io", io.HResult & 0xffff),
         FileMcpException => new(stage, "validation", null),
         InvalidOperationException => new(stage, "invalid_operation", null),
@@ -46,6 +46,16 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
     private string LockPath => Path.Combine(directory, "worker.lock");
     private string CancelPath => Path.Combine(directory, "cancel");
 
+    // File.Move(overwrite: true) maps a destination held without delete
+    // sharing to either sharing/lock violation or ERROR_ACCESS_DENIED on
+    // Windows. Error 5 is ambiguous, not proof of a transient conflict.
+    internal static bool IsRetryableRenameFailure(Exception ex) => ex switch
+    {
+        IOException io => io.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021),
+        UnauthorizedAccessException denied => denied.HResult == unchecked((int)0x80070005),
+        _ => false
+    };
+
     internal static void Write<T>(string path, T value)
     {
         CommandReceiptLedger.RefuseLinks(path);
@@ -55,14 +65,15 @@ internal sealed class SupervisedCommandJob(string directory, SupervisedCommandRe
             File.WriteAllText(temp, JsonSerializer.Serialize(value));
             // Readers/endpoint security may temporarily open the destination without
             // FILE_SHARE_DELETE. Retry only the same already-written atomic rename,
-            // never command execution, and only for native sharing/lock conflicts.
+            // never command execution. Native error 5 may also represent a
+            // permanent denial; retrying must not change ACLs or attributes.
             var clock = Stopwatch.StartNew();
             while (true)
             {
                 CommandReceiptLedger.RefuseLinks(path);
                 try { File.Move(temp, path, true); break; }
-                catch (IOException ex) when (OperatingSystem.IsWindows() &&
-                    (ex.HResult & 0xffff) is (32 or 33) && clock.ElapsedMilliseconds < 500)
+                catch (Exception ex) when (OperatingSystem.IsWindows() &&
+                    IsRetryableRenameFailure(ex) && clock.ElapsedMilliseconds < 500)
                 { Thread.Sleep(20); }
             }
         }
