@@ -1,4 +1,5 @@
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {requireNewStableVersion,requireUnusedVersion,requirePublishedCommit} from '../tests/check_release_order.mjs';
 test('stable publication advances latest without version reuse or downgrade',()=>{
@@ -28,4 +29,24 @@ test('registry read-back binds exact version and commit, integrity metadata and 
   assert.throws(()=>verify(info,'"0.7.2"'),/latest/);
   assert.throws(()=>verify(info,'"0.7.4"'),/latest/);
   assert.throws(()=>verify(info,'{}'));
+});
+
+// Check source package and native app metadata together before publication.
+function matchingVersion(text, pattern, version, label) {
+  const matches = [...text.matchAll(pattern)];
+  assert.equal(matches.length, 1, label + ': expected exactly one version field');
+  assert.equal(matches[0][1], version, label + ': version differs from npm');
+}
+test('npm and native application versions agree before publication', () => {
+  const read = name => fs.readFileSync(new URL('../' + name, import.meta.url), 'utf8');
+  const version = JSON.parse(read('package.json')).version;
+  const macVersion = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/g;
+  const windowsVersion = /<Version>([^<]+)<\/Version>/g;
+  matchingVersion(read('macos/Info.plist'), macVersion, version, 'macOS bundle');
+  for (const project of ['FileMCP.App', 'FileMCP.Core']) {
+    matchingVersion(read('windows/src/' + project + '/' + project + '.csproj'), windowsVersion, version, project);
+  }
+  assert.throws(() => matchingVersion('<Version>0.0.0</Version>', windowsVersion, version, 'stale'), /differs/);
+  assert.throws(() => matchingVersion('', windowsVersion, version, 'missing'), /exactly one/);
+  assert.throws(() => matchingVersion('<Version>0.0.0</Version><Version>0.0.0</Version>', windowsVersion, version, 'duplicate'), /exactly one/);
 });

@@ -370,3 +370,29 @@ external providers and OS security boundaries must be verified independently.
   restart. Finish isolated native install/rollback evidence before upgrade.
 - Historical #36 and #17 remain open: observed errors do not yet establish
   the original intermittent ARM64 failure or historical cloud outage root cause.
+
+### Maintenance checkpoint — 2026-12-14 (remote integration / release candidate)
+
+- Exact PR #35 head `944d7a185d7a8d82d17af5370cd20ab4b23fd8fd`
+  passed all five Verify jobs in run 48987186650. Native Windows logs:
+  ARM64 job 150673277589, 667 assertions; x64 job 150673277780, 666.
+  Both executed independent-worker digest/plan/launch refusal and atomic
+  sharing recovery, diagnostic privacy, 12 parallel launches and actual
+  fixture gateway death / surviving worker / output / receipt recovery.
+- Merged PR #35 as `80f98c21d12e44ded06cbb82787dcb700396ed0b`;
+  source tree `fc8dbae1663ab40ba594904c4a0f9beef16e7235` exactly matches
+  tested head. Main push Verify 49314288826 is independently required.
+  The original #17 and #36 causes remain open; no physical-device claim.
+- Prepare a patch release 0.7.7 on an independent remote branch with
+  synchronized package and native version metadata, npm version-consistency
+  regression, and corrected architecture evidence documentation. GitHub
+  latest remains 0.7.6; no 0.7.7 Git tag or GitHub Release was found at
+  preparation. Registry latest/version inventory could not be freshly read
+  in this run: do not create a tag or publish until verified and all exact
+  candidate gates succeed. The available GitHub connector has no explicit
+  tag-creation operation. Do not improvise one or bypass OIDC.
+- Disk-failure isolation: use only remote GitHub objects and ordinary
+  public GitHub-hosted CI. No original Mac access, local storage actions,
+  runner activation, upgrade, installation, restart or permission changes.
+  Original-device rollback/activation and interactive desktop CUA remain
+  pending recovery; do not claim local artifacts lost or newly verified.

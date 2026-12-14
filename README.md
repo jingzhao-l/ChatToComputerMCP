@@ -304,7 +304,7 @@ Read [SECURITY.md](SECURITY.md) and [Architecture](docs/ARCHITECTURE.md) before 
 | Native GUI | **210 layout-state checks passed** | **Windows x64 WPF smoke passed** |
 | npm tarball → installed app | **Clean-HOME local Swift build passed** | **Windows x64 clean-user install regression passed** |
 
-The Windows x64 CI actually ran on a GitHub-hosted Windows runner. ARM64 packages were built but not run on native ARM64 hardware; device-specific upgrade and restart acceptance remains unverified at the owner's direction. The current [roadmap](docs/ROADMAP.md) lists the remaining release gates.
+Both Windows x64 and ARM64 native runtime, CUA protocol and installer tests ran successfully on GitHub-hosted runners ([Verify 48987186650](https://github.com/jingzhao-l/ChatToComputerMCP/actions/runs/48987186650)). Physical-device upgrades, live-provider recovery and interactive desktop acceptance remain unverified. The current [roadmap](docs/ROADMAP.md) lists the remaining release gates.
 
 ## 🛠 Build and test
 
@@ -348,7 +348,7 @@ ChatToComputerMCP gives compatible AI conversations an approved local execution 
 
 **Can I use it after restarting my Mac?** Optionally, a macOS LaunchAgent starts it at user login. It is not a pre-login system daemon.
 
-**Is the Windows version fully verified?** Windows x64 native CI has passed builds, runtime, installer and WPF smoke. Physical-device, native ARM64 and external provider acceptance are separate. See the platform audit.
+**Is the Windows version fully verified?** Native hosted x64 and ARM64 CI has passed builds, runtime, installer and independent-worker recovery; x64 also exercises WPF smoke. Physical-device and external provider acceptance remain separate. See the platform audit.
 
 **Does installation change my existing FileMCP?** No. The new app is independent, and conflicting auto-connect is blocked.
 

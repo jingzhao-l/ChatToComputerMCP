@@ -21,7 +21,7 @@ Native test results and unverified external steps are kept distinct.
 | GUI check/install update | Implemented | Implemented | AppKit and WPF tests; never restarts active jobs |
 | Durable command receipts and replay prevention | Implemented | Implemented | Incomplete commands marked interrupted, not replayed |
 | Restart-safe owner-scoped command receipt status | Implemented | Implemented | New command_receipt_status tool binds salted owner identities to authenticated clients; receipt alone is status only; opted-in live workers support reattachment |
-| Independent task execution and reattachment after gateway crash | Implemented; SIGKILL test passed | Implemented; Windows x64 native regression executed | Opt-in; OS reboot or worker death is interrupted, not replayed |
+| Independent task execution and reattachment after gateway crash | Implemented; SIGKILL test passed | Implemented; native hosted x64 and ARM64 regressions passed in Verify 48987186650 | Opt-in; OS reboot or worker death is interrupted, not replayed |
 | Restricted Linux container shell | Implemented | Implemented | Docker Desktop and approved image required; actual engine validation pending |
 | Seven-area native GUI | Implemented | Implemented | 210 Mac layout cases, native x64 WPF smoke; manual device acceptance pending |
 | Per-ChatGPT-conversation cryptographic identity in shared OpenAI Tunnel | NOT available | NOT available | Shared tunnel credential is not a per-conversation principal |
@@ -73,7 +73,7 @@ See [CUA.md](CUA.md) for the exact platform limitations and opt-in requirements.
 Before describing Mac/Windows as fully equivalent, finish native transport
 interoperability with real ChatGPT/Claude clients, live Cloudflare account
 validation, keyboard and accessibility checks, actual Docker execution,
-native Windows worker recovery and ARM64 runtime/restart tests,
+physical Windows worker recovery and device-specific ARM64 upgrade/restart tests,
 and signed/notarized distribution milestones where relevant.
 
 OS-specific implementations correctly differ (LaunchAgent vs HKCU,

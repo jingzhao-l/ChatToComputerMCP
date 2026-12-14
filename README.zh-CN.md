@@ -287,7 +287,7 @@ chat-to-computer-mcp startup disable
 | GUI | **210 组布局状态检查通过** | **Windows x64 WPF 冒烟测试通过** |
 | npm tarball 本地安装 | **隔离 HOME 完整编译安装通过** | **Windows x64 清洁用户安装回归通过** |
 
-Windows x64 的 CI 测试确实已在 GitHub 托管的 Windows runner 上运行并通过；ARM64 安装包虽然已成功构建，但仍未进行 ARM64 原生运行及升级/重启全场景测试，用户同意暂不作为当前发行门槛。
+Windows x64 与 ARM64 的原生运行、CUA 协议及安装测试均已在 GitHub 托管的 Windows runner 上通过（[Verify 48987186650](https://github.com/jingzhao-l/ChatToComputerMCP/actions/runs/48987186650)）。实体设备升级/重启、真实外部服务恢复和交互式桌面验收仍需独立验证。
 
 ## 🛠 源码构建与测试
 
@@ -328,7 +328,7 @@ ChatToComputerMCP 解决的是**云端 AI 对话如何经授权操作本地电�
 
 **重启 Mac 还会运行吗？** 可以可选使用 LaunchAgent 在用户重新登录后启动；它不是开机前系统守护服务。
 
-**Windows 已全部通过了吗？** Windows x64 原生 CI 已通过构建、运行、安装及 WPF 冒烟测试。物理设备、ARM64 原生及真实外部服务验收仍需分别验证。
+**Windows 已全部通过了吗？** Windows x64 与 ARM64 托管原生 CI 已通过构建、运行、安装及独立任务恢复测试；x64 另有 WPF 冒烟测试。实体设备和真实外部服务验收仍需分别验证。
 
 **会接管原来的 FileMCP 吗？** 不会。新安装目录和 LaunchAgent 均独立，且拒绝有冲突的自动连接。
 
