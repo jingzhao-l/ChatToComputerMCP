@@ -207,14 +207,17 @@ final class LocalMCPRuntime {
     private var healthCheckGeneration = UUID()
     private let profileDirectoryOverride: URL?
     private let dataDirectoryOverride: URL?
+    private let healthNow: () -> TimeInterval
 
     var onStateChange: ((LocalMCPRuntimeState) -> Void)?
     var onCloudHealthChange: ((TunnelCloudHealth) -> Void)?
     var onLog: ((String) -> Void)?
 
-    init(profileDirectory: URL? = nil, dataDirectory: URL? = nil) {
+    init(profileDirectory: URL? = nil, dataDirectory: URL? = nil,
+         healthNow: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 }) {
         profileDirectoryOverride = profileDirectory
         dataDirectoryOverride = dataDirectory
+        self.healthNow = healthNow
         queue.setSpecific(key: queueSpecificKey, value: ())
     }
 
@@ -257,8 +260,17 @@ final class LocalMCPRuntime {
         queue.async { [weak self] in
             guard let self, self.state == .running,
                   self.cloudHealth == .stalled,
-                  self.tunnelHealthURLFile != nil,
+                  let file = self.tunnelHealthURLFile,
                   let server = self.server,
+                  server.isReady, !server.hasActiveCommands(), !self.isStopRequested else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            // A GUI request can be queued behind a fresh poll or a network wake.
+            // Re-read the current attempt's real health before killing its child.
+            // A missing diagnostic is never permission to restart.
+            self.refreshControlPlaneHealth(file: file, attempt: self.tunnelAttempt)
+            guard self.cloudHealth == .stalled, server.isReady,
                   !server.hasActiveCommands(), !self.isStopRequested else {
                 DispatchQueue.main.async { completion(false) }
                 return
@@ -453,7 +465,7 @@ final class LocalMCPRuntime {
         restartTransport = nil
         healthCheckGeneration = UUID()
         cloudHealth = .awaitingPoll
-        tunnelStartedAt = Date().timeIntervalSince1970
+        tunnelStartedAt = healthNow()
         removeTunnelHealthURLFile()
         setState(.starting)
         recentOutputLock.lock()
@@ -650,7 +662,7 @@ final class LocalMCPRuntime {
         tunnelAttempt = UUID()
         healthCheckGeneration = UUID()
         let attempt = tunnelAttempt
-        tunnelStartedAt = Date().timeIntervalSince1970
+        tunnelStartedAt = healthNow()
         let healthURLFile = try Self.makeTunnelHealthURLFile(profileDirectory: profileDirectory)
         tunnelHealthURLFile = healthURLFile
         let managed = try ProcessRunner.startManaged(
@@ -818,38 +830,42 @@ final class LocalMCPRuntime {
                   self.healthCheckGeneration == generation,
                   self.state == .running,
                   let file = self.tunnelHealthURLFile else { return }
-            var probeData: Data?
-            var failure = "probe_unavailable"
-            if !FileManager.default.fileExists(atPath: file.path) {
-                failure = "locator_missing"
-            } else if let executable = try? self.tunnelClientPath(),
-               let result = try? ProcessRunner.run(
-                   executable: executable,
-                   arguments: Self.controlPlaneHealthArguments(urlFile: file.path),
-                   environment: Self.baseTunnelEnvironment(),
-                   timeoutSeconds: 5,
-                   outputLimitBytes: 16_384,
-                   maxTimeoutSeconds: 5,
-                   shouldCancel: { [weak self] in self?.isStopRequested ?? true }
-               ) {
-                if result.timedOut { failure = "probe_timeout" }
-                else if result.stdoutTruncated { failure = "probe_truncated" }
-                else { probeData = result.stdout.data(using: .utf8) }
-            }
-            let now = Date().timeIntervalSince1970
-            let listenerReady = self.server?.isReady == true
-            let status = listenerReady ? TunnelCloudHealth.evaluateProbe(
-                data: probeData, startedAt: self.tunnelStartedAt, now: now) : .awaitingPoll
-            let reason = TunnelCloudHealth.probeReason(data: probeData, startedAt: self.tunnelStartedAt,
-                now: now, listenerReady: listenerReady, failure: failure)
-            let diagnostic = "\(attempt.uuidString):\(status):\(reason)"
-            if self.lastProbeDiagnostic != diagnostic {
-                self.lastProbeDiagnostic = diagnostic
-                Self.transportDiagnostics.notice("cloud_probe attempt=\(attempt.uuidString, privacy: .public) status=\(String(describing: status), privacy: .public) reason=\(reason, privacy: .public)")
-            }
-            self.notifyCloudHealth(status)
+            self.refreshControlPlaneHealth(file: file, attempt: attempt)
             self.scheduleControlPlaneHealthCheck(for: attempt, after: 30)
         }
+    }
+
+    private func refreshControlPlaneHealth(file: URL, attempt: UUID) {
+        var probeData: Data?
+        var failure = "probe_unavailable"
+        if !FileManager.default.fileExists(atPath: file.path) {
+            failure = "locator_missing"
+        } else if let executable = try? tunnelClientPath(),
+           let result = try? ProcessRunner.run(
+               executable: executable,
+               arguments: Self.controlPlaneHealthArguments(urlFile: file.path),
+               environment: Self.baseTunnelEnvironment(),
+               timeoutSeconds: 5,
+               outputLimitBytes: 16_384,
+               maxTimeoutSeconds: 5,
+               shouldCancel: { [weak self] in self?.isStopRequested ?? true }
+           ) {
+            if result.timedOut { failure = "probe_timeout" }
+            else if result.stdoutTruncated { failure = "probe_truncated" }
+            else { probeData = result.stdout.data(using: .utf8) }
+        }
+        let now = healthNow()
+        let listenerReady = server?.isReady == true
+        let status = listenerReady ? TunnelCloudHealth.evaluateProbe(
+            data: probeData, startedAt: tunnelStartedAt, now: now) : .awaitingPoll
+        let reason = TunnelCloudHealth.probeReason(data: probeData, startedAt: tunnelStartedAt,
+            now: now, listenerReady: listenerReady, failure: failure)
+        let diagnostic = "\(attempt.uuidString):\(status):\(reason)"
+        if lastProbeDiagnostic != diagnostic {
+            lastProbeDiagnostic = diagnostic
+            Self.transportDiagnostics.notice("cloud_probe attempt=\(attempt.uuidString, privacy: .public) status=\(String(describing: status), privacy: .public) reason=\(reason, privacy: .public)")
+        }
+        notifyCloudHealth(status)
     }
 
     /// Tunnel tokens are long base64 blobs; anything short that looks like a name or UUID is a CLI tunnel.
@@ -1336,6 +1352,11 @@ final class LocalMCPRuntime {
     }
 
     private func setState(_ state: LocalMCPRuntimeState) {
+        // Poll evidence belongs to the running transport attempt only.
+        // Invalidate it during stop/reconnect even if the next child never starts.
+        if state != .running && cloudHealth != .awaitingPoll {
+            notifyCloudHealth(.awaitingPoll)
+        }
         stateLock.lock()
         _state = state
         updateSleepActivity(for: state)

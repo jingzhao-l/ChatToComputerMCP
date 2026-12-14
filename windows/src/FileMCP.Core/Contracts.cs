@@ -97,7 +97,11 @@ public sealed record LocalMcpRuntimeState(LocalMcpRuntimeStatus Status, string? 
     public static LocalMcpRuntimeState Failed(string message) => new(LocalMcpRuntimeStatus.Failed, message);
 }
 
-public sealed class FileMcpException(string message) : Exception(message);
+public sealed class FileMcpException(string message) : Exception(message)
+{
+    internal int? NativeErrorCode { get; }
+    internal FileMcpException(string message, int nativeErrorCode) : this(message) => NativeErrorCode = nativeErrorCode;
+}
 
 internal sealed record ToolCallOutput(JsonArray Content, JsonObject StructuredContent);
 
