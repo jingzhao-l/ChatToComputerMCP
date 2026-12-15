@@ -37,7 +37,7 @@ approved image and installed engine.
 
 Mac regression kills an actual fixture gateway PID and verifies worker
 survival, original session identity, no duplicate execution, final output,
-terminal receipt and targeted cancellation. Windows equivalent regression is included in the native Windows x64 suite; hosted CI has executed it. A Windows-targeting compile alone is not native execution evidence. Physical Windows and reboot/ARM64 scenarios remain separate.
+terminal receipt and targeted cancellation. Windows equivalent regression passed on both native hosted x64 and ARM64 runners in [Verify 48987186650](https://github.com/jingzhao-l/ChatToComputerMCP/actions/runs/48987186650), including gateway death, original worker survival, recovered output and terminal receipt. A Windows-targeting compile alone is not native execution evidence. Physical-device and OS reboot scenarios remain separate.
 
 Windows independent worker status now retains a fixed failure stage, category
 and optional native error number in the existing private job directory. It

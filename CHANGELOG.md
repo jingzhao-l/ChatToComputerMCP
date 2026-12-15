@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-- Windows independent workers preserve fixed-stage, credential-free native failure diagnostics in their private status, tolerate a bounded transient atomic-publication sharing conflict without replaying commands, and distinguish post-launch supervision failure from startup failure. Add real worker refusal and sharing-conflict regression coverage.
+## [0.7.7] — 2026-12-14
+
+- Windows independent workers preserve fixed-stage, credential-free native failure diagnostics in their private status, tolerate a bounded transient atomic-publication sharing conflict without replaying commands, and distinguish post-launch supervision failure from startup failure. Add real worker refusal and sharing-conflict regression coverage, including Windows access-denied error 5 without changing file permissions or attributes. Both hosted Windows architectures passed the native recovery tests. The historical intermittent launch failure and historical cloud outage remain under investigation.
 
 - Revalidate cloud polling and local gateway readiness immediately before a queued macOS watchdog restart; preserve active commands and CUA work, and clear obsolete connection evidence during stop/reconnect. Add native runtime regressions for stale watchdog requests, missing diagnostics, busy/idle recovery and preserved local authentication.
 
