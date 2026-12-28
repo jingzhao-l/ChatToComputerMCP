@@ -211,6 +211,27 @@ import CoreGraphics
         _ = try worker.call("get_window_state",["pid":1,"window_id":2],allowed:{true})
         precondition(worker.lastCallTiming["handshake_ms"]==0 && worker.ageSeconds>=0)
         print("PASS driver timing, warm session reuse and normalized action evidence")
+        var validations = 0
+        let large = try worker.call("get_window_state",["pid":1,"window_id":77],allowed:{
+            validations += 1
+            return true
+        })
+        precondition((large["image"] as? String)?.utf8.count == 4_000_000)
+        let elapsed = worker.lastCallTiming["worker_call_ms"]!
+        precondition(validations >= 3 && validations <= 5 + elapsed / 50)
+        print("PASS fragmented 4 MB observation, notification framing, \(validations) policy checks in \(elapsed) ms")
+        let revoked = try CUAWorker(driver:fixture,application:"com.example.Fixture")
+        _ = try revoked.call("get_window_state",["pid":1,"window_id":2],allowed:{true})
+        let revokedAt = ProcessInfo.processInfo.systemUptime
+        do {
+            _ = try revoked.call("get_window_state",["pid":1,"window_id":78],
+                                 allowed:{ProcessInfo.processInfo.systemUptime - revokedAt < 0.15})
+            preconditionFailure("revoked observation returned")
+        } catch let failure as CUAFailure {
+            precondition(failure.message == "cua_session_revoked")
+        }
+        revoked.close()
+        print("PASS revoke in-flight observation without accepting or replaying the reply")
         expectFailure("before-dispatch geometry guard refuses transport") { _ = try worker.call("get_window_state",["pid":1,"window_id":2],allowed:{true},beforeDispatch:{throw CUAFailure("stale geometry")}) }
         expectFailure("unadvertised driver tool") {_ = try worker.call("bring_to_front",[:],allowed:{true})}
         worker.close()

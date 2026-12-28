@@ -25,6 +25,18 @@ for line in sys.stdin:
         ]]}
     else:
         params = req["params"]
+        if params["name"] == "get_window_state" and params["arguments"].get("window_id") == 77:
+            # One small notification, then a multi-megabyte frame split over
+            # many reads. Only the requested reply may reach the caller.
+            sys.stdout.write('{"jsonrpc":"2.0","method":"notifications/progress"}\n')
+            frame = json.dumps({"jsonrpc":"2.0","id":req["id"],
+                                "result":{"image":"a"*4_000_000}}) + "\n"
+            for i in range(0, len(frame), 8192):
+                sys.stdout.write(frame[i:i+8192])
+                sys.stdout.flush()
+            continue
+        if params["name"] == "get_window_state" and params["arguments"].get("window_id") == 78:
+            time.sleep(1)
         if params["name"] == "hang":
             time.sleep(60)
         if params["name"] == "oversize":

@@ -227,18 +227,34 @@ final class CUAWorker {
         }
     }
 
-    private func receive(id: Int, deadline: TimeInterval, allowed: () -> Bool) throws -> [String: Any] {
+    private func receive(id: Int, deadline: TimeInterval, allowed: () -> Bool,
+                         observation: Bool) throws -> [String: Any] {
         let fd = output.fileHandleForReading.fileDescriptor
+        var chunk = [UInt8](repeating: 0, count: 65536)
+        var searchFrom = pending.startIndex
+        var nextValidation: TimeInterval = 0
         while true {
-            try check(deadline, allowed)
-            if let newline = pending.firstIndex(of: 10) {
+            // An image arrives in many pipe reads. Check the full policy, app
+            // and window at least once per poll interval during a read-only
+            // transfer, and unconditionally before releasing a reply. Actions
+            // and extension calls keep their original per-read checks.
+            let now = ProcessInfo.processInfo.systemUptime
+            if !observation || now >= nextValidation || now >= deadline {
+                try check(deadline, allowed)
+                nextValidation = now + 0.05
+            }
+            // Scan only newly appended bytes, including after a notification
+            // sharing a read with the next frame.
+            if let newline = pending[searchFrom...].firstIndex(of: 10) {
                 let line = Data(pending[..<newline])
                 pending.removeSubrange(...newline)
+                searchFrom = pending.startIndex
                 guard let reply = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                     throw CUAFailure("cua_driver_protocol_error")
                 }
                 if reply["id"] as? Int == id {
                     guard let result = reply["result"] as? [String: Any] else { throw CUAFailure("cua_driver_rpc_error") }
+                    if observation { try check(deadline, allowed) }
                     return result
                 }
                 // Ignore notifications only, never accidentally consume
@@ -246,9 +262,12 @@ final class CUAWorker {
                 guard reply["id"] == nil else { throw CUAFailure("cua_driver_protocol_error") }
                 continue
             }
+            searchFrom = pending.endIndex
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            if poll(&p, 1, 50) <= 0 { continue }
-            var chunk = [UInt8](repeating: 0, count: 65536)
+            let waitMs = observation ? max(1, min(50, Int32((nextValidation - ProcessInfo.processInfo.systemUptime) * 1000))) : 50
+            let ready = poll(&p, 1, waitMs)
+            if ready < 0 && errno != EINTR { throw CUAFailure("cua_driver_disconnected") }
+            if ready <= 0 { continue }
             let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, $0.count) }
             if n > 0 {
                 guard pending.count + n <= 12_000_000 else { throw CUAFailure("cua_driver_response_too_large") }
@@ -262,7 +281,8 @@ final class CUAWorker {
     private func rpc(_ method: String, _ args: [String: Any], deadline: TimeInterval, allowed: () -> Bool) throws -> [String: Any] {
         nextID += 1
         try send(["jsonrpc":"2.0", "id":nextID, "method":method, "params":args], deadline:deadline, allowed:allowed)
-        return try receive(id:nextID, deadline:deadline, allowed:allowed)
+        let observation = !isExtension && method == "tools/call" && args["name"] as? String == "get_window_state"
+        return try receive(id:nextID, deadline:deadline, allowed:allowed, observation:observation)
     }
 
     static func validatedDriverArguments(_ tool:String, _ args:[String:Any], schema:[String:Any]) throws -> [String:Any] {

@@ -113,9 +113,9 @@ final class ProcessRunner {
     // be waiting for these workers, and a long-running managed tunnel can
     // occupy a pool thread indefinitely. Each spawned process owns two
     // readers (and, for a managed process, one waiter) until cleanup.
-    fileprivate static func startBlockingWorker(_ body: @escaping () -> Void) {
+    fileprivate static func startBlockingWorker(qos: QualityOfService = .utility, _ body: @escaping () -> Void) {
         let thread = Thread(block: body)
-        thread.qualityOfService = .utility
+        thread.qualityOfService = qos
         thread.start()
     }
 
@@ -155,6 +155,7 @@ final class ProcessRunner {
         var timedOut = false
         var didExit = false
         var cancellationRequested = false
+        var closedPipeDelay: useconds_t = 0
 
         while ProcessInfo.processInfo.systemUptime < deadline {
             if shouldCancel?() == true {
@@ -171,7 +172,17 @@ final class ProcessRunner {
                 didExit = true
                 break
             }
-            usleep(20_000)
+            // Short commands typically close both pipes at exit. Wake on
+            // drain completion rather than costing each call a full polling
+            // interval. EOF alone never means the process is finished.
+            if closedPipeDelay == 0 {
+                if readers.wait(timeout: .now() + .milliseconds(20)) == .success {
+                    closedPipeDelay = 500
+                }
+            } else {
+                usleep(closedPipeDelay)
+                closedPipeDelay = min(20_000, closedPipeDelay * 2)
+            }
         }
 
         if !didExit {
@@ -462,7 +473,9 @@ final class ProcessRunner {
         onOutput: ((Data) -> Void)? = nil
     ) {
         group.enter()
-        startBlockingWorker {
+        // A synchronous call is waiting on these readers. Avoid priority
+        // inversion behind background work without boosting the child.
+        startBlockingWorker(qos: .userInitiated) {
             defer { group.leave() }
             let complete = readPipe(handle, control: control) { chunk in
                 buffer.append(chunk)

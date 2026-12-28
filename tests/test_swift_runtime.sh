@@ -151,6 +151,17 @@ precondition(!completedStreamOutput.contains("sensitive-") && !completedStreamOu
 withExtendedLifetime(streamProcess) {}
 print("streaming-secret-redaction: ok")
 
+// EOF wakes the synchronous waiter but never substitutes for waitpid.
+let earlyEOF = try ProcessRunner.run(executable: "/bin/sh",
+    arguments: ["-c", "exec 1>&- 2>&-; sleep 0.1; exit 23"], timeoutSeconds: 5)
+precondition(!earlyEOF.timedOut && earlyEOF.exitCode == 23)
+let shortStart = ProcessInfo.processInfo.systemUptime
+for index in 0..<20 {
+    let short = try ProcessRunner.run(executable: "/bin/echo", arguments: ["quick-\(index)"], timeoutSeconds: 5)
+    precondition(!short.timedOut && short.exitCode == 0 && short.stdout == "quick-\(index)\n")
+}
+print("short-command-eof: 20 independent launches in \(Int((ProcessInfo.processInfo.systemUptime-shortStart)*1000)) ms")
+
 func waitForProcessExit(_ pid: pid_t, timeoutSeconds: TimeInterval = 2.0) -> Bool {
     guard pid > 0 else { return true }
     let deadline = Date().addingTimeInterval(timeoutSeconds)

@@ -2,7 +2,10 @@
 
 ## [Unreleased]
 
-## [0.7.7] — 2026-12-14
+## [0.7.7] — 2026-12-28
+
+- macOS reads fragmented CUA observations incrementally. Window and policy validation runs on a bounded cadence during read-only transfers and again before accepting a response. Actions retain per-read checks. No automatic input replay.
+- Synchronous commands wake as soon as output drains and still require a confirmed process exit. Interactive pipe readers no longer queue behind lower-priority work. Login shell setup, command cancellation and descendant cleanup are preserved.
 
 - Windows independent workers preserve fixed-stage, credential-free native failure diagnostics in their private status, tolerate a bounded transient atomic-publication sharing conflict without replaying commands, and distinguish post-launch supervision failure from startup failure. Add real worker refusal and sharing-conflict regression coverage, including Windows access-denied error 5 without changing file permissions or attributes. Both hosted Windows architectures passed the native recovery tests. The historical intermittent launch failure and historical cloud outage remain under investigation.
 
